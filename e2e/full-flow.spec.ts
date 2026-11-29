@@ -221,7 +221,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(guessBox(page)).toBeVisible(); // the round's clock is still running
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
 
   // Log out from the header: it shows Log in, and the game is no longer this browser's.
   await site(page).getByRole("button", { name: "Log out" }).click();
@@ -245,7 +245,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await page.goto(gameUrl);
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
   await guess(page, first.answer);
   await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
 });
