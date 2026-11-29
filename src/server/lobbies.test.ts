@@ -356,6 +356,20 @@ describe("hard-to-guess codes, and joining by code", () => {
     expect((await imageResponse(() => db, file, "", vault)).status).toBe(404);
   });
 
+  it("is a 404, not a 500, for a lobby photo that doesn't decrypt", async () => {
+    const { code } = await lobbyBy(await newUser());
+    as(null);
+    const start = await startLobbyGame(code);
+    if (!start.ok) throw new Error("start failed");
+    const file = start.view.round!.imageSrc.replace("/img/", "");
+    const id = file.replace(".webp", "");
+    // Flip the bits of one ciphertext byte, so its authentication tag no longer matches.
+    await pg.query("UPDATE image_files SET bytes = set_byte(bytes, 30, get_byte(bytes, 30) # 255) WHERE id = $1", [id]);
+    const response = await imageResponse(() => db, file, "", vault);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   it(`serves at most ${LOBBY_LIMITS.imagesPerIp.max} lobby photo loads an hour per IP, then a 429`, async () => {
     const { code } = await lobbyBy(await newUser());
     as(null);
@@ -372,11 +386,17 @@ describe("hard-to-guess codes, and joining by code", () => {
     // Jump to the limit rather than loading it hundreds of times.
     await pg.query("UPDATE rate_limits SET count = $2 WHERE key = $1", [hit!.key, LOBBY_LIMITS.imagesPerIp.max - 1]);
     expect((await imageResponse(() => db, file, "", vault, now)).status).toBe(200); // the max-th
-    // Refused before the photo is decrypted (the vault isn't even resolved).
+    // Refused before the photo is read from the database, let alone decrypted
+    // (the vault isn't even resolved): no query of the refused load selects `bytes`.
     const untouched = vi.fn(() => vault);
+    const queries = vi.spyOn(pg, "query");
     const refused = await imageResponse(() => db, file, "", untouched, now);
+    const sent = queries.mock.calls.map(([text]) => text);
+    queries.mockRestore();
     expect(refused.status).toBe(429);
     expect(untouched).not.toHaveBeenCalled();
+    expect(sent.some((text) => /image_files/u.test(text))).toBe(true); // the spy did see the lookup
+    expect(sent.filter((text) => /"bytes"/u.test(text))).toEqual([]);
     expect(refused.headers.get("cache-control")).toBe("no-store");
     // Another address still gets it, and so does this one in the next window.
     state.ip = "192.0.2.11";

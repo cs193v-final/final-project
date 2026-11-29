@@ -57,7 +57,9 @@ function notFound(): Response {
  *
  * A lobby image that would be served first counts one hit on the client's IP
  * (`ipHash`, read only then, so seeded images never touch the request headers
- * or the counters); over `LOBBY_LIMITS.imagesPerIp` it's a 429, without decrypting.
+ * or the counters); over `LOBBY_LIMITS.imagesPerIp` it's a 429, without reading
+ * the photo's bytes from the database, let alone decrypting them. A lobby image
+ * that doesn't decrypt is a 404.
  */
 export async function imageResponse(
   connect: () => Db,
@@ -82,7 +84,9 @@ export async function imageResponse(
       throw error;
     }
   }
-  const bytes = image.bytes();
+  // Read only now, after the limit: a refused request never pulls the photo out of the database.
+  const bytes = await image.bytes();
+  if (bytes === null) return notFound();
   const caching: Record<string, string> = image.lobby
     ? // Private: only this browser, briefly, and never the CDN.
       { "Cache-Control": `private, max-age=${LOBBY_IMAGE_MAX_AGE_SECONDS}` }

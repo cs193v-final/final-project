@@ -447,20 +447,24 @@ export async function listOwnLobbies(db: Db, vault: Vault, userId: string, now: 
 /**
  * An image for `GET /img/<id>.webp`: a seeded puzzle's (`lobby: false`,
  * served as stored), or a lobby's, with whether its lobby can be played at
- * `now` (only then may it be served). `bytes()` returns the bytes to serve,
- * decrypting a lobby image only when called, so the caller can rate-limit
- * first. `null` if there's no such image.
+ * `now` (only then may it be served). `null` if there's no such image.
+ *
+ * The first query reads only the content type and the lobby's status, never
+ * the photo itself: `bytes()` reads the bytes (and decrypts a lobby image)
+ * only when called, so a caller that rate-limits first never pulls a refused
+ * photo out of Postgres. `bytes()` resolves to `null` if the image is gone by
+ * then, its lobby can't be played, or a lobby image doesn't decrypt (a 404,
+ * not a 500).
  */
 export async function findServableImage(
   db: Db,
   vault: Pick<Vault, "decryptBytes">,
   id: string,
   now: Date,
-): Promise<{ contentType: string; bytes: () => Uint8Array; lobby: boolean; playable: boolean } | null> {
+): Promise<{ contentType: string; bytes: () => Promise<Uint8Array | null>; lobby: boolean; playable: boolean } | null> {
   const [row] = await db
     .select({
       contentType: imageFiles.contentType,
-      bytes: imageFiles.bytes,
       lobbyId: lobbies.id,
       ...statusColumns,
     })
@@ -469,11 +473,21 @@ export async function findServableImage(
     .leftJoin(lobbies, eq(lobbies.id, lobbyPuzzles.lobbyId))
     .where(eq(imageFiles.id, id));
   if (row === undefined) return null;
-  const stored = row.bytes;
-  if (row.lobbyId === null) return { contentType: row.contentType, bytes: () => stored, lobby: false, playable: true };
+  const stored = async () => (await db.select({ bytes: imageFiles.bytes }).from(imageFiles).where(eq(imageFiles.id, id)))[0]?.bytes ?? null;
+  if (row.lobbyId === null) return { contentType: row.contentType, bytes: stored, lobby: false, playable: true };
   const playable = isLobbyPlayable(row as LobbyStatus, now);
-  // Not decrypted unless it's going to be served.
-  const bytes = () => (playable ? vault.decryptBytes(imageKey(id), IMAGE_FIELD, stored) : new Uint8Array(0));
+  const bytes = async () => {
+    // Not read or decrypted unless it's going to be served.
+    if (!playable) return null;
+    const encrypted = await stored();
+    if (encrypted === null) return null;
+    try {
+      return vault.decryptBytes(imageKey(id), IMAGE_FIELD, encrypted);
+    } catch (error) {
+      if (error instanceof DecryptionError) return null;
+      throw error;
+    }
+  };
   return { contentType: row.contentType, bytes, lobby: true, playable };
 }
 
