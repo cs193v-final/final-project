@@ -260,6 +260,9 @@ The values in use are in `src/game/scoring-config.ts`, and that's the only place
 | Where non-public puzzle content lives | The private repo `cs193v-final/final-project-content`, cloned into each checkout's git-ignored `content/` folder (or symlinked there). All four of us push to its `main`; nothing from it is ever copied into this repo. The seed script still refuses content git would commit (#52, #196). |
 | Name and look | **Squint** (Ethan's pick on #51; the team confirms in the PR's review), replacing the "Zoom Out" working title and the proposal's "Crumbscope". One place: `GAME_NAME` in `src/site.ts`. Look: "Picture Island" (#291, #302). |
 | Round length | 15 s per round, photo clear at 12 s (was 25 s / 30 s; 30 s felt too long in playtesting). Daily: 5 images. Ethan, #21. Values in `TIMED_SCORING_CONFIG` (`src/game/scoring-config.ts`); a pack can still override them (#64). |
+| Typo tolerance | Word by word: each word may have a few typos by its own length (none under 5 letters, 1 from 5, 2 from 9), and its first letter and digits must match; accents are ignored. Ethan, #21, after the #115 user test. Details under "`GuessOutcome` and round states"; `typoTolerantMatch` in `src/game/guess.ts`. |
+| Reveal steps | None: the timed redesign (#254) replaces zoom steps with one reveal effect per photo, drawn by time (#257). |
+| Stanford mode | One fixed pack, played like practice as often as you like, not a daily rotation (#65). Seeding a new Stanford pack replaces it; the newest plays. |
 
 ### Still open (NOT settled)
 
@@ -267,9 +270,7 @@ Don't treat these as decided. Ask the owner, or keep them configurable.
 
 | Decision | Notes | Issue |
 |---|---|---|
-| Scoring values and wrong-guess rules | Placeholders in `src/game/scoring-config.ts`; flat or increasing penalties; a guess limit? Decide by Dec 2, or the "Prototype" label on the home screen stays. A pack's values can change without a deploy (#64). | #21, #64 |
-| Number of reveal steps | Fixed or per puzzle | #21 (typo tolerance: Ethan decided it on #21 after the #115 user test; see "`GuessOutcome` and round states") |
-| Stanford mode | A fixed pack (suggested: no schema change), or its own daily rotation | #65 |
+| Wrong-guess rules and the "Prototype" label | Round length and the timed curve are settled (above). Still open: what a wrong guess costs in a timed round, beyond the seconds it takes. A per-round cap on wrong guesses already exists as an abuse limit (`MAX_WRONG_GUESSES_PER_ROUND`, #209). Decide by Dec 2, or the "Prototype: point values are still being tuned" label stays. A pack's values can change without a deploy (#64). | #21, #64 |
 
 ---
 
