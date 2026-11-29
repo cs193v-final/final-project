@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+import sample from "@/puzzles/sample.json" with { type: "json" };
+
 import { E2E_PUZZLE_IDS as puzzleIds, E2E_STANFORD_THEME as THEME, loadE2eStanford } from "./e2e-content";
+import { guess, startRound } from "./helpers";
 
 // Stanford mode end to end (#65), on a real database: pick it on the home
 // screen, play the pack through, see each image's credit, and finish. Needs a
@@ -39,7 +42,9 @@ test("plays Stanford mode from the home screen to the final score, with every im
   for (let i = 1; i <= puzzleIds.length; i++) {
     await expect(page.getByText(`Image ${i} of ${puzzleIds.length}`)).toBeVisible();
     await expect(page.getByText(/^Photo:/u)).toHaveCount(0); // no credit before the round ends
-    await page.getByRole("button", { name: "Skip this image" }).click();
+    // Timed rounds (#255): start the round and answer it.
+    await startRound(page);
+    await guess(page, sample.find((p) => p.id === puzzleIds[i - 1])!.answer);
     await expect(page.getByText(/^Photo:/u)).toBeVisible();
     const next = i === puzzleIds.length ? "See results" : "Next image";
     await page.getByRole("button", { name: next }).click();

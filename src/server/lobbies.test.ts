@@ -14,6 +14,7 @@ import { newUserRow } from "@/auth/user-row";
 import { Vault } from "@/crypto/vault";
 import * as schema from "@/db/schema";
 import type { LobbyRoundInput } from "@/game/lobby";
+import type { GameView } from "@/game/types";
 
 const KEY = Buffer.alloc(32, 5);
 const state = vi.hoisted(() => ({
@@ -44,7 +45,6 @@ const { imageResponse } = await import("./images");
 const { sweepExpired } = await import("./sweep");
 const { LOBBY_CAPS, LOBBY_LIMITS } = await import("./limits");
 const { LOBBY_LIFETIME_MS, MAX_LOBBY_PUZZLES, REPORTS_TO_HIDE } = await import("@/game/lobby");
-const { LOBBY_PUZZLE_ZOOM_LEVELS } = await import("@/db/lobbies");
 const { MAX_UPLOAD_BYTES } = await import("./lobby-images");
 
 let pg: PGlite;
@@ -138,21 +138,49 @@ async function lobbyBy(owner: { id: string; username: string }, count = 3) {
   return result;
 }
 
-/** Plays a whole lobby game: guesses the right answer for the first `correct` photos, skips the rest. */
-async function play(code: string, correct: number) {
+/** Starts a lobby game and its first round's clock (timed rounds, #255), so the round has its photo. */
+async function startAndBegin(code: string) {
   const start = await startLobbyGame(code);
   if (!start.ok) throw new Error(`start failed: ${start.error}`);
-  let view = start.view;
+  const begun = await actOnGame(start.view.gameId, { type: "start" }, start.view.revision);
+  if (!begun.ok) throw new Error(`round start failed: ${begun.error}`);
+  return begun;
+}
+
+/**
+ * Plays a whole lobby game (timed rounds, #255): guesses the right answer for
+ * the first `correct` photos and lets the rest time out. A time-out moves the
+ * clock forward (PGlite's `now()` follows it too), so the clock only ever moves
+ * forward across calls: games finish in the order they're played.
+ */
+let playClock = 0;
+async function play(code: string, correct: number) {
+  vi.useFakeTimers({ toFake: ["Date"], now: Math.max(Date.now(), playClock) });
   const seen: string[] = [];
-  const count = view.round!.puzzleCount;
-  for (let i = 0; i < count; i++) {
-    seen.push(JSON.stringify(view));
-    const action = i < correct ? { type: "guess", guess: ANSWERS[i]! } : { type: "skip" };
-    let result = await actOnGame(view.gameId, action, view.revision);
-    if (!result.ok) throw new Error(`act failed: ${result.error}`);
-    result = await actOnGame(result.view.gameId, { type: "next" }, result.view.revision);
-    if (!result.ok) throw new Error(`next failed: ${result.error}`);
-    view = result.view;
+  let view: GameView;
+  try {
+    const start = await startLobbyGame(code);
+    if (!start.ok) throw new Error(`start failed: ${start.error}`);
+    view = start.view;
+    const count = view.round!.puzzleCount;
+    for (let i = 0; i < count; i++) {
+      seen.push(JSON.stringify(view));
+      let result = await actOnGame(view.gameId, { type: "start" }, view.revision);
+      if (!result.ok) throw new Error(`round start failed: ${result.error}`);
+      seen.push(JSON.stringify(result.view));
+      if (i < correct) {
+        result = await actOnGame(result.view.gameId, { type: "guess", guess: ANSWERS[i]! }, result.view.revision);
+        if (!result.ok) throw new Error(`guess failed: ${result.error}`);
+      } else {
+        vi.setSystemTime(Date.now() + (view.scoring.limitSeconds + 1) * 1000);
+      }
+      result = await actOnGame(result.view.gameId, { type: "next" }, result.view.revision);
+      if (!result.ok) throw new Error(`next failed: ${result.error}`);
+      view = result.view;
+    }
+  } finally {
+    playClock = Date.now() + 1;
+    vi.useRealTimers();
   }
   return { view, seen };
 }
@@ -289,8 +317,7 @@ describe("answers are stored server-side only", () => {
   it("accept the alternates the creator typed", async () => {
     const { code } = await lobbyBy(await newUser());
     as(null);
-    const start = await startLobbyGame(code);
-    if (!start.ok) throw new Error("start failed");
+    const start = await startAndBegin(code);
     const result = await actOnGame(start.view.gameId, { type: "guess", guess: "hoover" }, start.view.revision);
     expect(result).toMatchObject({ ok: true, view: { lastOutcome: { kind: "correct" } } });
   });
@@ -333,9 +360,8 @@ describe("hard-to-guess codes, and joining by code", () => {
     const owner = await newUser();
     const { code, lobbyId } = await lobbyBy(owner);
     as(null);
-    const start = await startLobbyGame(code);
-    if (!start.ok) throw new Error("start failed");
-    const file = start.view.round!.imageSrc.replace("/img/", "");
+    const start = await startAndBegin(code);
+    const file = start.view.round!.imageSrc!.replace("/img/", "");
     const served = await imageResponse(() => db, file, "", vault);
     expect(served.status).toBe(200);
     expect(served.headers.get("cache-control")).toMatch(/^private/u);
@@ -345,7 +371,6 @@ describe("hard-to-guess codes, and joining by code", () => {
     expect([meta.format, meta.exif]).toEqual(["webp", undefined]);
     // The whole uploaded photo (640 × 480), not a crop of it.
     expect([meta.width, meta.height]).toEqual([640, 480]);
-    expect(start.view.round!.levelCount).toBe(LOBBY_PUZZLE_ZOOM_LEVELS.length);
 
     // Stored encrypted.
     const id = file.replace(".webp", "");
@@ -359,9 +384,8 @@ describe("hard-to-guess codes, and joining by code", () => {
   it("is a 404, not a 500, for a lobby photo that doesn't decrypt", async () => {
     const { code } = await lobbyBy(await newUser());
     as(null);
-    const start = await startLobbyGame(code);
-    if (!start.ok) throw new Error("start failed");
-    const file = start.view.round!.imageSrc.replace("/img/", "");
+    const start = await startAndBegin(code);
+    const file = start.view.round!.imageSrc!.replace("/img/", "");
     const id = file.replace(".webp", "");
     // Flip the bits of one ciphertext byte, so its authentication tag no longer matches.
     await pg.query("UPDATE image_files SET bytes = set_byte(bytes, 30, get_byte(bytes, 30) # 255) WHERE id = $1", [id]);
@@ -373,9 +397,8 @@ describe("hard-to-guess codes, and joining by code", () => {
   it(`serves at most ${LOBBY_LIMITS.imagesPerIp.max} lobby photo loads an hour per IP, then a 429`, async () => {
     const { code } = await lobbyBy(await newUser());
     as(null);
-    const start = await startLobbyGame(code);
-    if (!start.ok) throw new Error("start failed");
-    const file = start.view.round!.imageSrc.replace("/img/", "");
+    const start = await startAndBegin(code);
+    const file = start.view.round!.imageSrc!.replace("/img/", "");
     const now = new Date();
     // Through the real request IP: each load counts once on its keyed hash.
     state.ip = "192.0.2.10";
@@ -498,7 +521,7 @@ describe("delete and report; lobbies expire", () => {
     expect(await reportLobby(code)).toEqual({ ok: false, error: "not-found" });
     // The player's next move finds it gone.
     state.jar = playerCookies;
-    expect(await actOnGame(player.view.gameId, { type: "reveal" }, player.view.revision)).toEqual({ ok: false, error: "not-found" });
+    expect(await actOnGame(player.view.gameId, { type: "start" }, player.view.revision)).toEqual({ ok: false, error: "not-found" });
     // Its owner still sees it, flagged.
     as(owner);
     expect(await myLobbies()).toMatchObject({ ok: true, lobbies: [{ id: lobbyId, hidden: true }] });

@@ -3,46 +3,38 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { scoreRating } from "@/game/feedback";
+import { TIMED_SCORING_CONFIG } from "@/game/scoring-config";
 import type { RoundResult } from "@/game/types";
 import { fakeAnimate, fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
-import { actionsText, beatAiText, breakdownText, FinalScore } from "./FinalScore";
+import { actionsText, beatAiText, FinalScore, secondsText } from "./FinalScore";
 
 function result(overrides: Partial<RoundResult> = {}): RoundResult {
   return {
     puzzleId: "p1",
     outcome: "correct",
-    revealLevelReached: 0,
+    seconds: 0,
     wrongGuesses: 0,
-    points: 100,
-    breakdown: { base: 100, revealPenalty: 0, wrongGuessPenalty: 0 },
+    points: 10_000,
     ...overrides,
   };
 }
 
-describe("breakdownText", () => {
-  it("shows just the base with no penalties", () => {
-    expect(breakdownText(result())).toBe("100");
-  });
-
-  it("lists each penalty that applied", () => {
-    const r = result({ points: 50, breakdown: { base: 100, revealPenalty: 40, wrongGuessPenalty: 10 } });
-    expect(breakdownText(r)).toBe("100 − 40 for zoom-outs − 10 for wrong guesses");
-  });
-
-  it("says when the minimum kicked in", () => {
-    const r = result({ points: 10, breakdown: { base: 100, revealPenalty: 60, wrongGuessPenalty: 90 } });
-    expect(breakdownText(r)).toBe("100 − 60 for zoom-outs − 90 for wrong guesses (minimum applied)");
-  });
-
-  it("says Skipped for a skip", () => {
-    expect(breakdownText(result({ outcome: "skipped", points: 0 }))).toBe("Skipped");
+describe("secondsText", () => {
+  it("shows a round's time to a tenth of a second", () => {
+    expect(secondsText(6.25)).toBe("6.3 s");
+    expect(secondsText(0)).toBe("0.0 s");
   });
 });
 
-describe("actionsText", () => {
-  it("uses singular and plural correctly", () => {
-    expect(actionsText(result({ revealLevelReached: 1, wrongGuesses: 1 }))).toBe("1 zoom-out, 1 wrong guess");
-    expect(actionsText(result({ revealLevelReached: 2, wrongGuesses: 0 }))).toBe("2 zoom-outs, 0 wrong guesses");
+describe("actionsText (timed rounds, #255)", () => {
+  it("says how long a correct guess took, and the wrong guesses, singular and plural", () => {
+    expect(actionsText(result({ seconds: 6.2 }))).toBe("Got it in 6.2 s");
+    expect(actionsText(result({ seconds: 3, wrongGuesses: 1 }))).toBe("Got it in 3.0 s, 1 wrong guess");
+    expect(actionsText(result({ seconds: 3, wrongGuesses: 2 }))).toBe("Got it in 3.0 s, 2 wrong guesses");
+  });
+
+  it("says Time's up for a round that timed out", () => {
+    expect(actionsText(result({ outcome: "timedOut", seconds: 30, points: 0 }))).toBe("Time's up");
   });
 });
 
@@ -53,22 +45,24 @@ describe("FinalScore", () => {
   ];
   const score = {
     rounds: [
-      result({ puzzleId: "p1", points: 70, revealLevelReached: 1, wrongGuesses: 1, breakdown: { base: 100, revealPenalty: 20, wrongGuessPenalty: 10 } }),
-      result({ puzzleId: "p2", outcome: "skipped", points: 0 }),
+      result({ puzzleId: "p1", points: 6_436, seconds: 5, wrongGuesses: 1 }),
+      result({ puzzleId: "p2", outcome: "timedOut", seconds: 30, points: 0 }),
     ],
-    total: 70,
+    total: 6_436,
   };
 
   it("shows the total out of the maximum and a line per image, and focuses the heading", () => {
     render(<FinalScore puzzles={puzzles} score={score} onPlayAgain={() => {}} />);
     const heading = screen.getByRole("heading", { name: "Practice complete" });
     expect(heading).toHaveFocus();
-    expect(screen.getByText(/You scored/)).toHaveTextContent("You scored 70 out of 200");
+    expect(screen.getByText(/You scored/)).toHaveTextContent("You scored 6436 out of 20000");
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent("1. Giraffe ✓ correct");
-    expect(items[0]).toHaveTextContent("100 − 20 for zoom-outs − 10 for wrong guesses");
-    expect(items[1]).toHaveTextContent("2. Strawberry skipped");
+    expect(items[0]).toHaveTextContent("Got it in 5.0 s, 1 wrong guess");
+    expect(items[0]).toHaveTextContent("6436");
+    expect(items[1]).toHaveTextContent("2. Strawberry time's up");
+    expect(items[1]).toHaveTextContent("Time's up");
   });
 
   it("takes another mode's heading, e.g. Stanford's (#65), and still focuses it", () => {
@@ -79,7 +73,7 @@ describe("FinalScore", () => {
 
   it("rates the score and shows a ✓ or × tile per image (#183)", () => {
     const { container } = render(<FinalScore puzzles={puzzles} score={score} />);
-    expect(screen.getByText(scoreRating(70, 200))).toBeInTheDocument();
+    expect(screen.getByText(scoreRating(score.total, TIMED_SCORING_CONFIG.maxPoints * puzzles.length))).toBeInTheDocument();
     const pips = [...container.querySelectorAll("[data-summary-pip]")];
     expect(pips.map((p) => p.textContent)).toEqual(["✓", "×"]);
     // Decorative: the rows say the same in words.
@@ -91,10 +85,10 @@ describe("FinalScore", () => {
     try {
       const { container } = render(<FinalScore puzzles={puzzles} score={score} />);
       const count = container.querySelector("[data-total-count]");
-      // Decorative: "You scored 70 out of 200" says it in words.
+      // Decorative: "You scored 6436 out of 20000" says it in words.
       expect(count).toHaveAttribute("aria-hidden", "true");
       act(() => void vi.advanceTimersByTime(2_000));
-      expect(count).toHaveTextContent("70");
+      expect(count).toHaveTextContent(String(score.total));
     } finally {
       vi.useRealTimers();
     }
@@ -104,7 +98,7 @@ describe("FinalScore", () => {
     fakeMotionSetting(true);
     try {
       const { container } = render(<FinalScore puzzles={puzzles} score={score} />);
-      expect(container.querySelector("[data-total-count]")).toHaveTextContent("70");
+      expect(container.querySelector("[data-total-count]")).toHaveTextContent(String(score.total));
     } finally {
       vi.unstubAllGlobals();
     }
