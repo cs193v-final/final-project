@@ -1,11 +1,12 @@
 // The wrong-guess safety cap (#209, #85): a round stores at most
 // MAX_WRONG_GUESSES_PER_ROUND wrong guesses, so a game's stored state can't
-// grow without limit. It's not a gameplay limit (that's still open in #21):
-// at the cap every further guess in the round is refused, a correct one too,
-// and Zoom out and Skip still work. Scoring is unchanged.
+// grow without limit. It's not a gameplay limit: at the cap every further
+// guess in the round is refused, a correct one too, and the round ends when
+// its time runs out (timed rounds, #255). Wrong guesses cost nothing.
 import { describe, expect, it } from "vitest";
 import { SAMPLE_PUZZLES } from "../puzzles/index.ts";
-import { MAX_SCORING_VALUE, pointsIfCorrect, scoreRound } from "./scoring.ts";
+import { START_GRACE_SECONDS } from "./round.ts";
+import { MAX_SCORING_VALUE, scoreRound } from "./scoring.ts";
 import {
   act,
   GameConflictError,
@@ -21,10 +22,10 @@ import {
   type GameOwner,
   type GameState,
 } from "./server-game.ts";
-import type { GameAction, GameView, Pack, Puzzle, ScoringConfig } from "./types.ts";
+import type { GameAction, GameView, Pack, Puzzle, TimedScoringConfig } from "./types.ts";
 
-// Fixed numbers so these tests don't change when playtesting tweaks SCORING_CONFIG.
-const CONFIG: ScoringConfig = { basePoints: 100, revealPenalty: 20, wrongGuessPenalty: 10, minPoints: 10, skipPoints: 5 };
+// Fixed numbers so these tests don't change when playtesting tweaks TIMED_SCORING_CONFIG.
+const CONFIG: TimedScoringConfig = { maxPoints: 10_000, minPoints: 100, revealSeconds: 25, limitSeconds: 30, curve: 2 };
 
 const ALICE: GameOwner = { userId: "alice" };
 const BOB: GameOwner = { userId: "bob" };
@@ -37,9 +38,10 @@ const WRONG = "zzz definitely wrong";
 
 function setup() {
   let n = 0;
+  let now = Date.UTC(2030, 0, 1, 12);
   const store = new MemoryGameStore(() => `game-${++n}`);
-  const deps: GameDeps = { games: store, puzzles: puzzleSourceFrom(PUZZLES) };
-  return { store, deps };
+  const deps: GameDeps = { games: store, puzzles: puzzleSourceFrom(PUZZLES), now: () => now };
+  return { store, deps, advance: (seconds: number) => (now += seconds * 1000) };
 }
 
 async function play(deps: GameDeps, view: GameView, action: GameAction): Promise<GameView> {
@@ -51,11 +53,11 @@ async function wrongGuesses(deps: GameDeps, view: GameView, count: number): Prom
   return view;
 }
 
-/** A new game whose first round has exactly MAX_WRONG_GUESSES_PER_ROUND wrong guesses. */
+/** A new game whose first round is started and has exactly MAX_WRONG_GUESSES_PER_ROUND wrong guesses. */
 async function atCap() {
   const s = setup();
-  const start = await startGame(s.deps, PACK, ALICE, CONFIG);
-  const view = await wrongGuesses(s.deps, start, MAX_WRONG_GUESSES_PER_ROUND);
+  const started = await play(s.deps, await startGame(s.deps, PACK, ALICE, CONFIG), { type: "start" });
+  const view = await wrongGuesses(s.deps, started, MAX_WRONG_GUESSES_PER_ROUND);
   return { ...s, view };
 }
 
@@ -64,18 +66,15 @@ function stateOf(store: MemoryGameStore, id: string): GameState {
 }
 
 describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
-  it("is a safety cap far above what a player makes, not a gameplay limit (#21)", () => {
+  it("is a safety cap far above what a player makes, not a gameplay limit", () => {
     expect(MAX_WRONG_GUESSES_PER_ROUND).toBe(50);
   });
 
-  it("accepts the 50th wrong guess: counted, saved and scored as usual", async () => {
+  it("accepts the 50th wrong guess: counted and saved, and it costs nothing", async () => {
     const { view } = await atCap();
     expect(view.round).toMatchObject({ state: "playing", wrongGuesses: MAX_WRONG_GUESSES_PER_ROUND });
-    expect(view.revision).toBe(MAX_WRONG_GUESSES_PER_ROUND);
+    expect(view.revision).toBe(MAX_WRONG_GUESSES_PER_ROUND + 1); // the start, then the guesses
     expect(view.lastOutcome).toMatchObject({ kind: "incorrect" });
-    // Scoring is unchanged: points already stopped dropping at minPoints.
-    expect(view.round!.pointsAvailable).toBe(pointsIfCorrect(0, MAX_WRONG_GUESSES_PER_ROUND, CONFIG));
-    expect(view.round!.pointsAvailable).toBe(CONFIG.minPoints);
   });
 
   it("refuses the 51st with GuessLimitError (an InvalidGameActionError) and changes nothing", async () => {
@@ -89,7 +88,7 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
     expect(await getGame(deps, view.gameId, ALICE)).toEqual(view);
   });
 
-  it("refuses a correct answer at the cap too, so the round stays in play (zoom out or skip instead)", async () => {
+  it("refuses a correct answer at the cap too, so the round stays in play until its time runs out", async () => {
     const { deps, store, view } = await atCap();
     const before = store.raw(view.gameId);
     await expect(play(deps, view, { type: "guess", guess: PUZZLES[0]!.answer })).rejects.toThrow(GuessLimitError);
@@ -99,23 +98,22 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
     expect(now.round!.answer).toBeUndefined();
   });
 
-  it("still lets the player zoom out at the cap, and guesses stay refused after it", async () => {
-    const { deps, view } = await atCap();
-    expect(view.round!.levelCount).toBeGreaterThan(1);
-    const zoomed = await play(deps, view, { type: "reveal" });
-    expect(zoomed.round).toMatchObject({ state: "playing", revealLevel: 1, wrongGuesses: MAX_WRONG_GUESSES_PER_ROUND });
-    expect(zoomed.revision).toBe(view.revision + 1);
-    await expect(play(deps, zoomed, { type: "guess", guess: WRONG })).rejects.toThrow(GuessLimitError);
+  it("once the time is up, a guess at the cap times the round out instead of being refused by the cap", async () => {
+    const { deps, view, advance } = await atCap();
+    advance(CONFIG.limitSeconds + START_GRACE_SECONDS + 1);
+    const late = await play(deps, view, { type: "guess", guess: WRONG });
+    expect(late.round).toMatchObject({ state: "timedOut", wrongGuesses: MAX_WRONG_GUESSES_PER_ROUND });
+    expect(late.results[0]).toMatchObject({ outcome: "timedOut", points: 0 });
   });
 
-  it("still lets the player skip at the cap and move on; the next round starts with no wrong guesses", async () => {
-    const { deps, view } = await atCap();
-    const skipped = await play(deps, view, { type: "skip" });
-    expect(skipped.round).toMatchObject({ state: "skipped", answer: PUZZLES[0]!.answer });
-    expect(skipped.results[0]).toMatchObject({ outcome: "skipped", points: CONFIG.skipPoints });
-    const next = await play(deps, skipped, { type: "next" });
-    expect(next.round).toMatchObject({ position: 2, state: "playing", wrongGuesses: 0 });
+  it("lets the player move on after the time-out; the next round starts with no wrong guesses", async () => {
+    const { deps, view, advance } = await atCap();
+    advance(CONFIG.limitSeconds + 1);
+    const over = await getGame(deps, view.gameId, ALICE);
+    let next = await play(deps, over, { type: "next" });
+    expect(next.round).toMatchObject({ position: 2, state: "ready", wrongGuesses: 0 });
     // The cap is per round: guessing works again.
+    next = await play(deps, next, { type: "start" });
     const guessed = await play(deps, next, { type: "guess", guess: PUZZLES[1]!.answer });
     expect(guessed.round).toMatchObject({ state: "correct" });
   });
@@ -128,19 +126,21 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
   });
 
   it("bounds a game's stored events: no round keeps more than the cap's wrong guesses", async () => {
-    const { deps, store } = setup();
+    const { deps, store, advance } = setup();
     let view = await startGame(deps, PACK, ALICE, CONFIG);
     for (let round = 0; round < PUZZLES.length; round++) {
+      view = await play(deps, view, { type: "start" });
       view = await wrongGuesses(deps, view, MAX_WRONG_GUESSES_PER_ROUND);
       for (let i = 0; i < 3; i++) {
         await expect(play(deps, view, { type: "guess", guess: `${WRONG} ${i}` })).rejects.toThrow(GuessLimitError);
       }
-      view = await play(deps, view, { type: "skip" });
+      advance(CONFIG.limitSeconds + 1);
+      view = await getGame(deps, view.gameId, ALICE);
       view = await play(deps, view, { type: "next" });
     }
     expect(view.finished).toBe(true);
     const { events } = stateOf(store, view.gameId);
-    // Per round: the cap's wrong guesses plus the skip (no zoom outs here).
+    // Per round: the cap's wrong guesses plus the time-out.
     expect(events).toHaveLength(PUZZLES.length * (MAX_WRONG_GUESSES_PER_ROUND + 1));
     for (const puzzle of PUZZLES) {
       expect(events.filter((e) => e.type === "wrongGuess" && e.puzzleId === puzzle.id)).toHaveLength(
@@ -150,24 +150,21 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
   });
 });
 
-describe("the stored wrong-guess penalty can't overflow (#236)", () => {
-  const INTEGER_MAX = 2_147_483_647; // Postgres `integer` (rounds.wrong_guess_penalty)
+describe("a stored round can't overflow (#236)", () => {
+  const INTEGER_MAX = 2_147_483_647; // Postgres `integer` (game_rounds.points, game_rounds.wrong_guesses)
 
-  // The cap (#209) is what bounds it: its own tests check the next guess is refused.
-  it("fits in an integer column at the guess cap and the largest allowed penalty", () => {
-    const config: ScoringConfig = {
-      basePoints: MAX_SCORING_VALUE,
-      revealPenalty: MAX_SCORING_VALUE,
-      wrongGuessPenalty: MAX_SCORING_VALUE,
-      minPoints: 0,
-      skipPoints: 0,
-    };
+  // Timed rounds (#255) store no wrong-guess penalty (wrong guesses cost
+  // nothing); the cap (#209) bounds the count, and its own tests check the
+  // next guess is refused.
+  it("fits in integer columns at the guess cap and the largest allowed points", () => {
+    const config: TimedScoringConfig = { maxPoints: MAX_SCORING_VALUE, minPoints: 0, revealSeconds: 25, limitSeconds: 30, curve: 2 };
     const events = [
       ...Array.from({ length: MAX_WRONG_GUESSES_PER_ROUND }, () => ({ type: "wrongGuess" as const, puzzleId: "p1" })),
-      { type: "correct" as const, puzzleId: "p1", revealLevel: 0 },
+      { type: "correct" as const, puzzleId: "p1", seconds: 0 },
     ];
-    const { breakdown } = scoreRound(events, config);
-    expect(breakdown.wrongGuessPenalty).toBe(MAX_WRONG_GUESSES_PER_ROUND * MAX_SCORING_VALUE);
-    expect(breakdown.wrongGuessPenalty).toBeLessThanOrEqual(INTEGER_MAX);
+    const result = scoreRound(events, config);
+    expect(result.points).toBe(MAX_SCORING_VALUE);
+    expect(result.points).toBeLessThanOrEqual(INTEGER_MAX);
+    expect(result.wrongGuesses).toBe(MAX_WRONG_GUESSES_PER_ROUND);
   });
 });

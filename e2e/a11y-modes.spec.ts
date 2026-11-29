@@ -3,6 +3,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import pg from "pg";
 import { usernameIndex } from "@/auth/user-row";
 import { Vault } from "@/crypto/vault";
+import sample from "@/puzzles/sample.json" with { type: "json" };
 import { checkScreenFully } from "./a11y-checks";
 import {
   E2E_DAILY_THEME,
@@ -11,7 +12,7 @@ import {
   loadE2eStanford,
   scheduleE2eDaily,
 } from "./e2e-content";
-import { siteNav, waitForAccountLinks } from "./helpers";
+import { guess, siteNav, startRound, waitForAccountLinks } from "./helpers";
 
 // Accessibility of the pages and states added for the final (#233): Stanford
 // mode (#65), the daily intro and result with its streak and share box (#58,
@@ -38,11 +39,20 @@ test.beforeAll(async () => {
   [dailyHere, stanfordHere] = await Promise.all([scheduleE2eDaily(), loadE2eStanford()]);
 });
 
-/** Skip every image, then press See results. */
-async function skipToResults(page: Page) {
+/** The answer to image `i` (1-based) of the e2e packs. */
+const answerAt = (i: number) => sample.find((p) => p.id === puzzleIds[i - 1])!.answer;
+
+/** Start and answer image `i` (timed rounds, #255: there's no Skip). */
+async function answerImage(page: Page, i: number) {
+  await expect(page.getByText(`Image ${i} of ${puzzleIds.length}`)).toBeVisible();
+  await startRound(page);
+  await guess(page, answerAt(i));
+}
+
+/** Answer every image, then press See results. */
+async function answerToResults(page: Page) {
   for (let i = 1; i <= puzzleIds.length; i++) {
-    await expect(page.getByText(`Image ${i} of ${puzzleIds.length}`)).toBeVisible();
-    await page.getByRole("button", { name: "Skip this image" }).click();
+    await answerImage(page, i);
     await page.getByRole("button", { name: i === puzzleIds.length ? "See results" : "Next image" }).click();
   }
 }
@@ -86,14 +96,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       await waitForAccountLinks(page);
       await checkScreenFully(page, "Stanford, first image");
 
-      await page.getByRole("button", { name: "Skip this image" }).click();
+      await answerImage(page, 1);
       await expect(page.getByText(/^Photo:/u)).toBeVisible();
       await checkScreenFully(page, "Stanford, a round's credit");
 
       await page.getByRole("button", { name: "Next image" }).click();
       for (let i = 2; i <= puzzleIds.length; i++) {
-        await expect(page.getByText(`Image ${i} of ${puzzleIds.length}`)).toBeVisible();
-        await page.getByRole("button", { name: "Skip this image" }).click();
+        await answerImage(page, i);
         await page.getByRole("button", { name: i === puzzleIds.length ? "See results" : "Next image" }).click();
       }
       await expect(page.getByRole("heading", { name: "Stanford complete" })).toBeVisible();
@@ -108,7 +117,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await checkScreenFully(page, "daily intro");
 
       await page.getByRole("button", { name: "Start today's challenge" }).click();
-      await skipToResults(page);
+      await answerToResults(page);
       await expect(page.getByText("That's today's challenge.", { exact: false })).toBeVisible();
       // Logged out, the result invites a login for a streak (#63).
       await expect(page.getByText("Want a daily streak?", { exact: false })).toBeVisible();
@@ -125,7 +134,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         username = await signUp(page, testInfo, colorScheme);
         await page.goto("/daily");
         await page.getByRole("button", { name: "Start today's challenge" }).click();
-        await skipToResults(page);
+        await answerToResults(page);
         const streak = page.getByRole("region", { name: "Daily streak" });
         await expect(streak).toBeVisible();
         await checkScreenFully(page, "daily result, with a streak");

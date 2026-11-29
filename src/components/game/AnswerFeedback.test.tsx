@@ -5,8 +5,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { runGameCall, type GameResult } from "@/game/game-result";
 import { parsePuzzle } from "@/game/puzzles";
-import { pointsIfCorrect } from "@/game/scoring";
-import { SCORING_CONFIG } from "@/game/scoring-config";
+import { TIMED_SCORING_CONFIG } from "@/game/scoring-config";
 import { act as playMove, getGame, MemoryGameStore, puzzleSourceFrom, startGame, type GameOwner } from "@/game/server-game";
 import type { GameAction, Pack, Puzzle } from "@/game/types";
 import { fakeAnimate, fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
@@ -33,11 +32,16 @@ const PUZZLES = [puzzle("p1", "Golden Gate Bridge"), puzzle("p2", "Big Ben")];
 const PACK: Pack = { id: "pk", kind: "practice", title: "Practice", theme: "Mixed", puzzleIds: ["p1", "p2"] };
 const OWNER: GameOwner = { anonId: "test-owner" };
 
-/** Stand-ins for the Server Actions: the real game service (#54) on an in-memory store. */
+/**
+ * Stand-ins for the Server Actions: the real game service (#54) on an
+ * in-memory store. Its clock (`advance`, in seconds) only moves by hand.
+ */
 function backend() {
-  const deps = { games: new MemoryGameStore(), puzzles: puzzleSourceFrom(PUZZLES) };
+  let now = Date.UTC(2030, 0, 1, 12);
+  const deps = { games: new MemoryGameStore(), puzzles: puzzleSourceFrom(PUZZLES), now: () => now };
   return {
-    start: vi.fn(() => runGameCall(() => startGame(deps, PACK, OWNER, SCORING_CONFIG))),
+    advance: (seconds: number) => (now += seconds * 1000),
+    start: vi.fn(() => runGameCall(() => startGame(deps, PACK, OWNER, TIMED_SCORING_CONFIG))),
     act: vi.fn((gameId: string, action: GameAction, revision: number) =>
       runGameCall(() => playMove(deps, gameId, OWNER, action, revision)),
     ),
@@ -46,12 +50,12 @@ function backend() {
 }
 type Backend = ReturnType<typeof backend>;
 
-/** A game started on `server` and played up to `moves`, as a page refresh would load it. */
+/** A game started on `server`, its first round started and played up to `moves`, as a page refresh would load it. */
 async function gameAfter(server: Backend, moves: GameAction[]): Promise<GameResult> {
   const started = await server.start();
   if (!started.ok) throw new Error("start failed");
   let revision = started.view.revision;
-  for (const move of moves) {
+  for (const move of [{ type: "start" } as const, ...moves]) {
     const result = await server.act(started.view.gameId, move, revision);
     if (result.ok) revision = result.view.revision;
   }
@@ -78,17 +82,26 @@ const pulses = () => animated().filter((el) => el.hasAttribute("data-worth-point
 const chips = () => animated().filter((el) => el.hasAttribute("data-penalty-chip"));
 const corners = () => animated().filter((el) => el.hasAttribute("data-corners"));
 
-/** Renders the game (a new one, or `initial` as loaded on the server) and waits for its first image. */
+/** Renders the game (a new one, or `initial` as loaded on the server), waits for its first image and starts its round if it's ready. */
 async function setup({ server = backend(), initial = null }: { server?: Backend; initial?: GameResult | null } = {}) {
   const user = userEvent.setup();
   const { container } = render(<PracticeGame initial={initial} start={server.start} act={server.act} get={server.get} />);
   await screen.findByText(/^Image \d+ of 2$/);
+  /** Presses Start round if the round is ready (timed rounds, #255). */
+  const startIfReady = async () => {
+    const start = screen.queryByRole("button", { name: "Start round" });
+    if (start === null) return;
+    await user.click(start);
+    await screen.findByRole("textbox", { name: "What is it?" });
+  };
+  await startIfReady();
   const input = () => screen.getByRole("textbox", { name: "What is it?" });
   const status = () => screen.getByRole("status");
   const confetti = () => container.querySelector("[data-confetti]");
   const icon = () => status().querySelector("[data-feedback-icon]");
   /** Sends a guess and waits for the server's answer to show. */
   const guess = async (text: string, shown: string | RegExp) => {
+    await startIfReady();
     await user.type(input(), `${text}{Enter}`);
     await waitFor(() => expect(status()).toHaveTextContent(shown));
   };
@@ -104,11 +117,11 @@ describe("answer feedback with motion allowed", () => {
     const { guess, icon, confetti } = await setup();
     await guess("bay bridge", "“bay bridge” isn't it");
 
-    // The shake, plus the monitor's worth number pulsing and its "−10" chip (#183). No pop.
+    // Only the shake: wrong guesses cost nothing (#255), so no pulse or penalty chip (#183). No pop.
     expect(shakes()).toHaveLength(1);
-    expect(pulses()).toHaveLength(1);
-    expect(chips()).toHaveLength(1);
-    expect(animated()).toHaveLength(3);
+    expect(pulses()).toHaveLength(0);
+    expect(chips()).toHaveLength(0);
+    expect(animated()).toHaveLength(1);
     expect(icon()).toHaveTextContent("✗");
     expect(icon()).toHaveAttribute("aria-hidden", "true");
     expect(confetti()).not.toBeInTheDocument();
@@ -130,14 +143,14 @@ describe("answer feedback with motion allowed", () => {
     expect(shakes()).toHaveLength(2);
   });
 
-  it("doesn't shake again when you zoom out after a wrong guess", async () => {
+  it("doesn't shake again when the next image starts after a wrong guess", async () => {
     const { user, guess } = await setup();
     await guess("bay bridge", "isn't it");
-    await user.click(screen.getByRole("button", { name: /zoom out/i }));
-    expect(await screen.findByText("Zoom level 2 of 3")).toBeInTheDocument();
-    // The zoom out moves the monitor (#183), but the guess box shook only once.
+    await guess("golden gate bridge", "Correct!");
+    await user.click(screen.getByRole("button", { name: "Next image" }));
+    await user.click(await screen.findByRole("button", { name: "Start round" }));
+    expect(await screen.findByRole("textbox", { name: "What is it?" })).toBeInTheDocument();
     expect(shakes()).toHaveLength(1);
-    expect(pops()).toHaveLength(0);
   });
 
   it("celebrates a correct guess: confetti, a pop on the image, and ✓ with text", async () => {
@@ -182,12 +195,13 @@ describe("answer feedback with motion allowed", () => {
     expect(confetti()).toBeInTheDocument();
   });
 
-  it("doesn't celebrate or shake on a skip or a blank guess", async () => {
-    const { user, status, icon, confetti } = await setup();
+  it("doesn't celebrate or shake on a time-out or a blank guess", async () => {
+    const { user, server, input, status, icon, confetti } = await setup();
     await user.click(screen.getByRole("button", { name: "Guess" }));
     expect(icon()).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Skip this image" }));
-    await waitFor(() => expect(status()).toHaveTextContent("Skipped."));
+    server.advance(40);
+    await user.type(input(), "golden gate bridge{Enter}"); // too late
+    await waitFor(() => expect(status()).toHaveTextContent("Time's up."));
     expect(confetti()).not.toBeInTheDocument();
     expect(icon()).not.toBeInTheDocument();
     expect(animated()).toHaveLength(0);
@@ -229,8 +243,10 @@ describe("answer feedback with motion allowed", () => {
     const { user, server, input, status, confetti } = await setup();
     const started = await (server.start.mock.results[0]!.value as Promise<GameResult>);
     if (!started.ok) throw new Error("start failed");
+    const current = await server.get(started.view.gameId);
+    if (!current.ok) throw new Error("get failed");
     // Another tab solves the image first, so this tab's guess is a conflict and the game is reloaded.
-    await server.act(started.view.gameId, { type: "guess", guess: "golden gate bridge" }, started.view.revision);
+    await server.act(started.view.gameId, { type: "guess", guess: "golden gate bridge" }, current.view.revision);
     server.act.mockResolvedValueOnce({ ok: false, error: "conflict" });
 
     await user.type(input(), "golden gate bridge{Enter}");
@@ -241,43 +257,18 @@ describe("answer feedback with motion allowed", () => {
   });
 });
 
-// Spec for the monitor's game feel (#183): the "worth now" number ticks down
-// with a pulse, the penalty drops off it as a chip, the corners widen on a
-// zoom out, and a solve floats "+points". Only for moves made on screen, and
-// nothing moves with reduced motion.
+// Spec for the monitor's game feel (#183), on timed rounds (#255): wrong
+// guesses cost nothing and there's no zoom out, so no penalty chip; a wrong
+// guess rings the photo in Peach and a solve floats "+points". Only for moves
+// made on screen, and nothing moves with reduced motion.
 describe("the monitor's game feel (#183)", () => {
-  const worth = () => document.querySelector("[data-worth-points]");
-  const chip = () => document.querySelector("[data-penalty-chip]");
-  const zoomOut = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(screen.getByRole("button", { name: "Zoom out" }));
-    await screen.findByText("Zoom level 2 of 3");
-  };
+  const float = () => document.querySelector("[data-points-float]");
 
-  it("drops a “−penalty” chip off the worth number on a zoom out, ticks the number down and widens the corners", async () => {
-    fakeMotionSetting(false);
-    const { user } = await setup();
-    expect(worth()).toHaveTextContent(String(SCORING_CONFIG.basePoints));
-    expect(chip()).not.toBeInTheDocument();
-
-    await zoomOut(user);
-    expect(chip()).toHaveTextContent(`−${SCORING_CONFIG.revealPenalty}`);
-    expect(chip()).toHaveAttribute("aria-hidden", "true");
-    await waitFor(() => expect(worth()).toHaveTextContent(String(pointsIfCorrect(1, 0, SCORING_CONFIG))));
-    expect(screen.getByText(/now$/)).toHaveTextContent(`Worth ${pointsIfCorrect(1, 0, SCORING_CONFIG)} points now`);
-    expect(pulses()).toHaveLength(1);
-    expect(chips()).toHaveLength(1);
-    expect(corners()).toHaveLength(1);
-    expect(shakes()).toHaveLength(0);
-
-    // The chip leaves once it has dropped.
-    await waitFor(() => expect(chip()).not.toBeInTheDocument(), { timeout: 2000 });
-  });
-
-  it("drops the wrong-guess penalty and rings the photo in Peach on a wrong guess", async () => {
+  it("rings the photo in Peach on a wrong guess, with no penalty chip", async () => {
     fakeMotionSetting(false);
     const { guess } = await setup();
     await guess("bay bridge", "isn't it");
-    expect(chip()).toHaveTextContent(`−${SCORING_CONFIG.wrongGuessPenalty}`);
+    expect(document.querySelector("[data-penalty-chip]")).not.toBeInTheDocument();
     expect(document.querySelector("[data-wrong-flash]")).toHaveAttribute("data-wrong-flash", "on");
     expect(corners()).toHaveLength(0);
   });
@@ -286,34 +277,31 @@ describe("the monitor's game feel (#183)", () => {
     fakeMotionSetting(false);
     const { guess } = await setup();
     await guess("golden gate bridge", "Correct!");
-    expect(document.querySelector("[data-points-float]")).toHaveTextContent(`+${SCORING_CONFIG.basePoints}`);
+    expect(float()).toHaveTextContent(/^\+\d+$/u);
     cleanup();
 
     const server = backend();
     const initial = await gameAfter(server, [{ type: "guess", guess: "golden gate bridge" }]);
     await setup({ server, initial });
-    expect(document.querySelector("[data-points-float]")).not.toBeInTheDocument();
+    expect(float()).not.toBeInTheDocument();
   });
 
-  it("starts still when a refresh resumes a round with zoom-outs and misses", async () => {
+  it("starts still when a refresh resumes a round with a miss", async () => {
     fakeMotionSetting(false);
     const server = backend();
-    const initial = await gameAfter(server, [{ type: "reveal" }, { type: "guess", guess: "bay bridge" }]);
+    const initial = await gameAfter(server, [{ type: "guess", guess: "bay bridge" }]);
     await setup({ server, initial });
-    expect(worth()).toHaveTextContent(String(pointsIfCorrect(1, 1, SCORING_CONFIG)));
-    expect(chip()).not.toBeInTheDocument();
     expect(document.querySelector("[data-wrong-flash]")).toHaveAttribute("data-wrong-flash", "off");
+    expect(pulses()).toHaveLength(0);
+    expect(chips()).toHaveLength(0);
     expect(animated()).toHaveLength(0);
   });
 
-  it("with reduced motion: no chip, no float, and the number goes straight to its new value", async () => {
+  it("with reduced motion: no float", async () => {
     fakeMotionSetting(true);
-    const { user, guess } = await setup();
-    await zoomOut(user);
-    expect(worth()).toHaveTextContent(String(pointsIfCorrect(1, 0, SCORING_CONFIG)));
-    expect(chip()).not.toBeInTheDocument();
+    const { guess } = await setup();
     await guess("golden gate bridge", "Correct!");
-    expect(document.querySelector("[data-points-float]")).not.toBeInTheDocument();
+    expect(float()).not.toBeInTheDocument();
     expect(animate).not.toHaveBeenCalled();
   });
 });

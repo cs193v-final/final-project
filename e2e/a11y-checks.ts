@@ -113,7 +113,7 @@ export async function contrastFailures(page: Page): Promise<string[]> {
 /**
  * Every visible control whose look depends on a border or a background, but
  * that doesn't stand out 3:1 from what's behind it (WCAG 1.4.11 Non-text
- * Contrast): `"Zoom out" border 1.53:1`. Text-only controls (links, quiet
+ * Contrast): `"Guess" border 1.53:1`. Text-only controls (links, quiet
  * buttons) are named by their text, which the check above covers.
  */
 export async function boundaryFailures(page: Page): Promise<string[]> {
