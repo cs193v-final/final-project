@@ -187,7 +187,7 @@ test("a refresh resumes the game, and the page HTML has no answer for the round 
   await guess(page, "definitely not the answer");
   await expect(status(page)).toContainText("isn't it (1 wrong guess)");
   await page.getByRole("button", { name: "Zoom out" }).click();
-  await expect(page.getByText("Zoom level 2 of")).toBeVisible();
+  await expect(page.getByText(/^Zoom level 2 of /)).toBeVisible();
 
   const url = page.url();
   const response = await page.reload();
@@ -197,7 +197,7 @@ test("a refresh resumes the game, and the page HTML has no answer for the round 
   expect(findAnswer(html, first), "the page HTML contained an answer").toBeUndefined();
 
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
-  await expect(page.getByText("Zoom level 2 of")).toBeVisible();
+  await expect(page.getByText(/^Zoom level 2 of /)).toBeVisible();
   await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
   await expect(page.getByText(`Worth ${pointsIfCorrect(1, 1)} points now`)).toBeVisible();
 
@@ -261,7 +261,7 @@ test("leaving /play while the game is still starting stays on the start screen",
   await page.goto("/play");
   await startSent;
   await expect(page.getByText("Starting a new game…")).toBeVisible();
-  // exact: the header's "Zoom Out home" link also contains "home".
+  // exact: the header's "<name> home" link also contains "home".
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page.getByRole("link", { name: "Start practice" })).toBeVisible();
 
@@ -302,7 +302,8 @@ test("the browser only ever gets the image of the level reached (#57)", async ({
   const levels = puzzleAt(0).reveal.zoomLevels.length;
   for (let level = 1; level < levels; level++) {
     await page.getByRole("button", { name: "Zoom out" }).click();
-    await expect(page.getByText(`Zoom level ${level + 1} of ${levels}`)).toBeVisible();
+    // Anchored: the AI badge can say "… zoom level 3 of 5" too.
+    await expect(page.getByText(new RegExp(`^Zoom level ${level + 1} of ${levels}$`))).toBeVisible();
     await expect(image).not.toHaveAttribute("src", seen.at(-1)!);
     await expect(image).toHaveAttribute("src", /^\/img\/[0-9a-f]{32}\.webp$/u);
     seen.push(await image.getAttribute("src"));
@@ -349,4 +350,35 @@ test("the controls under the image stay in the same place for a wide and a tall 
   const tall = await controlsFor(800, 1600);
   expect(Math.abs(wide.zoomY - tall.zoomY)).toBeLessThanOrEqual(1);
   expect(Math.abs(wide.guessY - tall.guessY)).toBeLessThanOrEqual(1);
+});
+
+// The in-app Animations switch (#183, #303) overrides the system's Reduce
+// motion setting for the CSS motion too, not just the JS effects: Tailwind's
+// motion-reduce: variant follows :root[data-reduced-motion].
+test.describe("the Animations switch", () => {
+  const zoomImage = (page: Page) => page.getByRole("img", { name: /^Mystery image/ });
+  const transition = (page: Page) => zoomImage(page).evaluate((el) => getComputedStyle(el).transitionProperty);
+
+  test("turned off, the zoom has no transition even when the system allows motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => window.localStorage.setItem("zoomout:motion", "off"));
+    await page.goto("/play");
+    await expect(zoomImage(page)).toBeVisible();
+    expect(await transition(page)).toBe("none");
+  });
+
+  test("turned on, the zoom transitions even when the system asks for reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => window.localStorage.setItem("zoomout:motion", "on"));
+    await page.goto("/play");
+    await expect(zoomImage(page)).toBeVisible();
+    expect(await transition(page)).toContain("transform");
+  });
+
+  test("left alone, it follows the system setting", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/play");
+    await expect(zoomImage(page)).toBeVisible();
+    expect(await transition(page)).toBe("none");
+  });
 });

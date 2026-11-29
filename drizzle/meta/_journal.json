@@ -75,8 +75,15 @@
     {
       "idx": 10,
       "version": "7",
+      "when": 1795749841532,
+      "tag": "0010_puzzle_effect_kaleidoscope_shards",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
       "when": 1795756182130,
-      "tag": "0010_lobbies",
+      "tag": "0011_lobbies",
       "breakpoints": true
     }
   ]

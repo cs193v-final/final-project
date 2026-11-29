@@ -1,14 +1,13 @@
 import { randomBytes } from "node:crypto";
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import pg from "pg";
 import { usernameIndex } from "@/auth/user-row";
 import { Vault } from "@/crypto/vault";
 import { parsePuzzles } from "@/game/puzzles";
 // The same data as SAMPLE_PUZZLES; see practice.spec.ts for why it's a JSON import.
 import sample from "@/puzzles/sample.json" with { type: "json" };
+import { checkScreen } from "./a11y-checks";
 import {
-  checkVisibleText,
   finishPractice,
   guess,
   guessBox,
@@ -32,36 +31,8 @@ import {
 // The game and account screens need a database (Server Actions + Postgres),
 // as in practice.spec.ts.
 
-const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"];
-const MIN_FONT_PX = 12;
-
 const puzzles = parsePuzzles(sample);
 const first = puzzles[0]!;
-
-async function expectNoAxeViolations(page: Page, screen: string) {
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
-  const summary = violations.map(
-    (v) => `${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.map((n) => n.target.join(" ")).join("\n    ")}`,
-  );
-  expect(summary, `axe found WCAG problems on ${screen}`).toEqual([]);
-}
-
-/** Every visible text smaller than MIN_FONT_PX, as `14px "text"`. */
-function tinyText(page: Page): Promise<string[]> {
-  return checkVisibleText(
-    page,
-    (min: number) => (el: Element, text: string) => {
-      const size = parseFloat(getComputedStyle(el).fontSize);
-      return size < min ? `${size}px "${text.slice(0, 40)}"` : null;
-    },
-    MIN_FONT_PX,
-  );
-}
-
-async function checkScreen(page: Page, screen: string) {
-  await expectNoAxeViolations(page, screen);
-  expect(await tinyText(page), `text smaller than ${MIN_FONT_PX}px on ${screen}`).toEqual([]);
-}
 
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`${colorScheme} mode`, () => {
@@ -116,7 +87,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       await page.getByRole("button", { name: "Zoom out" }).click();
       // Audit the new level, not the in-between state while the server answers.
-      await expect(page.getByText("Zoom level 2 of")).toBeVisible();
+      await expect(page.getByText(/^Zoom level 2 of /)).toBeVisible();
       await checkScreen(page, "game, zoomed out");
 
       await guess(page, first.answer);
@@ -206,7 +177,7 @@ test("a whole game can be played from the keyboard alone", async ({ page }) => {
       await expect(zoomOut).toBeFocused();
       await page.keyboard.press("Enter");
       // Wait for the server to answer: while a move is pending, a guess is dropped.
-      await expect(page.getByText("Zoom level 2 of")).toBeVisible();
+      await expect(page.getByText(/^Zoom level 2 of /)).toBeVisible();
       for (let n = 0; n < 6 && !(await guessBox(page).evaluate((el) => el === document.activeElement)); n++) {
         await page.keyboard.press("Tab");
       }
