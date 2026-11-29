@@ -26,8 +26,6 @@ import { guess, siteNav, startRound, waitForAccountLinks } from "./helpers";
 // - Stanford's "coming soon" state: the Stanford spec loads a pack in parallel,
 //   so this run can't count on there being none. It's the same paragraph and
 //   button the other audited pages use.
-// - The Beat the AI badge (#66): the practice puzzles have no AI results, and
-//   the timed round screen replaces it (#278, #301).
 // The round screen itself (#256, #301) is audited when it's wired into the
 // modes; a manual keyboard and screen-reader pass is noted on #233.
 

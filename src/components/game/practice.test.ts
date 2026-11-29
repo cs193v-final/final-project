@@ -14,7 +14,7 @@ function round(overrides: Partial<PublicRound> = {}): PublicRound {
     seed: "p1",
     focus: { x: 0.5, y: 0.5 },
     wrongGuesses: 0,
-    aiSolvedLevel: null,
+    aiSolvedSeconds: null,
     ...overrides,
   };
 }

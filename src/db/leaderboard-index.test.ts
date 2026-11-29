@@ -72,8 +72,9 @@ const dailyTop = (date: string) => `
     SELECT count(*)::int FROM game_rounds r JOIN puzzles pz ON pz.id = r.puzzle_id
     WHERE r.game_id = g.id
       AND r.outcome = 'correct'
-      AND pz.ai_solved_level IS NOT NULL
-      AND r.reveal_level_reached < pz.ai_solved_level
+      AND r.seconds IS NOT NULL
+      AND pz.ai_solved_seconds IS NOT NULL
+      AND floor(r.seconds * 10) < floor(pz.ai_solved_seconds * 10)
   ) AS beat_ai
   FROM board g JOIN users u ON u.id = g.user_id
   ORDER BY g.rank, g.finished_at, g.id
@@ -86,8 +87,9 @@ const dailyRank = (date: string, userId: string) => `
     SELECT count(*)::int FROM game_rounds r JOIN puzzles pz ON pz.id = r.puzzle_id
     WHERE r.game_id = g.id
       AND r.outcome = 'correct'
-      AND pz.ai_solved_level IS NOT NULL
-      AND r.reveal_level_reached < pz.ai_solved_level
+      AND r.seconds IS NOT NULL
+      AND pz.ai_solved_seconds IS NOT NULL
+      AND floor(r.seconds * 10) < floor(pz.ai_solved_seconds * 10)
   ) AS beat_ai,
          1 + (SELECT count(*) FROM games g
               WHERE g.daily_date = '${date}'::date

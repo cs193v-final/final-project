@@ -37,17 +37,18 @@ const AT_2 = 8_479; // at 2 s: 100 + 9,900 × (1 − 2/25)²
 
 /** The server's clock, moved by hand (ms). */
 let now = Date.UTC(2026, 10, 17, 12);
-const puzzle = (id: string, answer: string, aiSolvedLevel: number | null): Puzzle => ({
+const puzzle = (id: string, answer: string, aiSolvedSeconds: number | null): Puzzle => ({
   id,
   imageUrl: `https://images.example.com/${id}.jpg`,
   answer,
   acceptedAnswers: [],
   reveal: { focus: { x: 0.5, y: 0.5 }, zoomLevels: [8, 4, 2, 1] },
   credit: { source: "Someone", license: "CC0" },
-  aiSolvedLevel,
+  aiSolvedLevel: null,
+  ...(aiSolvedSeconds === null ? {} : { aiSolvedSeconds }),
 });
-// The AI got image 1 at level 1 (one zoom-out) and never got image 2.
-const PUZZLES = [puzzle("lb-1", "Kiwi", 1), puzzle("lb-2", "Lychee", null), puzzle("lb-p", "Mango", null)];
+// Beat the AI (#278): the AI got image 1 at 1.5 s and image 2 at once (so 0 s is a tie).
+const PUZZLES = [puzzle("lb-1", "Kiwi", 1.5), puzzle("lb-2", "Lychee", 0), puzzle("lb-p", "Mango", null)];
 const DAILY: Pack = { id: "lb-daily", kind: "daily", title: "Fruit", theme: "Fruit", puzzleIds: ["lb-1", "lb-2"] };
 const PRACTICE: Pack = { id: "lb-practice", kind: "practice", title: "Practice", theme: "Practice", puzzleIds: ["lb-p"] };
 const DAY = "2026-11-17";
@@ -127,10 +128,26 @@ describe("getDailyTop", () => {
     expect(JSON.stringify(top)).not.toContain(userIds.get("Bob"));
   });
 
-  it("counts no Beat the AI wins for timed rounds, which have no zoom level, until it compares solve times (#257)", async () => {
+  it("counts the photos each player beat the AI on by solve time (#278): faster wins, a tie or a time-out doesn't", async () => {
     const { top } = await getDailyTop(db, vault, DAY);
-    // Bob got image 1 at once, but a timed round has no reveal_level_reached to compare with the AI's level.
-    expect(Object.fromEntries(top.map((e) => [e.username, e.beatAiCount]))).toEqual({ Bob: 0, Alice: 0, cara_99: 0, Dan: 0 });
+    // Bob: 0 s against the AI's 1.5 s (beaten), then 0 s against its 0 s (a tie).
+    // Alice and Cara: 2 s against 1.5 s (lost), then a tie. Dan: two time-outs.
+    expect(Object.fromEntries(top.map((e) => [e.username, e.beatAiCount]))).toEqual({ Bob: 1, Alice: 0, cara_99: 0, Dan: 0 });
+  });
+
+  it("compares the times as the screen shows them, in tenths of a second rounded down, like the game's own count", async () => {
+    // Against the AI's 1.5 s on image 1: 1.46 s reads "1.4 s" (beaten), 1.53 s reads "1.5 s" (a tie), 1.6 s is slower.
+    const day = "2026-11-22";
+    const games = new Map<string, number>();
+    for (const [name, seconds] of [["fast", 1.46], ["same", 1.53], ["slow", 1.6], ["zero", 0]] as const) {
+      const view = await play(await user(name), day, [seconds, "out"]);
+      games.set(name, view.beatAi!.beaten);
+    }
+    const { top } = await getDailyTop(db, vault, day);
+    const counted = Object.fromEntries(top.map((e) => [e.username, e.beatAiCount]));
+    expect(counted).toEqual({ fast: 1, same: 0, slow: 0, zero: 1 });
+    // One rule: the SQL counts what the game server counted for the final screen (`beatAiSummary`).
+    expect(counted).toEqual(Object.fromEntries(games));
   });
 
   it(`shows at most ${LEADERBOARD_SIZE} players`, async () => {
@@ -174,6 +191,10 @@ describe("getDailyRank", () => {
   it("is your own entry, ranked the same way as the top list, and the day's player count", async () => {
     expect(await getDailyRank(db, vault, DAY, userIds.get("cara_99")!)).toEqual({
       entry: { rank: 2, username: "cara_99", score: AT_2 + AT_0, beatAiCount: 0 },
+      players: 4,
+    });
+    expect(await getDailyRank(db, vault, DAY, userIds.get("Bob")!)).toEqual({
+      entry: { rank: 1, username: "Bob", score: 2 * AT_0, beatAiCount: 1 },
       players: 4,
     });
     expect(await getDailyRank(db, vault, DAY, userIds.get("Dan")!)).toEqual({

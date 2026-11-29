@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { speedLabel, speedTier, STREAK_SHOWN_FROM, type SpeedTier } from "@/game/feedback";
 import { formatPoints, formatSeconds, readClock, secondsNow, steppedProgress, type ClockReading } from "@/game/round-clock";
 import type { Puzzle, PuzzleEffect, TimedScoringConfig } from "@/game/types";
 import { Button, chipClass, TextInput } from "../ui/controls";
+import { AiBadge } from "./AiBadge";
 import { Confetti } from "./Confetti";
 import { EffectCanvas } from "./EffectCanvas";
 import {
@@ -52,6 +53,12 @@ export type TimedRoundProps = {
   lastWrongGuess?: string | undefined;
   /** Once the round is over: what it was, what it earned, and how long it took. */
   result?: { answer: string; points: number; seconds: number; credit?: Puzzle["credit"] | undefined } | undefined;
+  /**
+   * Beat the AI (#278): `PublicRound.aiSolvedSeconds`, the AI solver's time
+   * for this photo. Shown as a target before the round ends, then how the
+   * player did against it. Null or missing = no AI result, nothing shown.
+   */
+  aiSolvedSeconds?: number | null | undefined;
   /** True on the last image, so the button after the round says "See results". */
   isLastRound: boolean;
   /** Rounds guessed in a row just before this one (#283). Shown from 2, and raises the correct sound's pitch. */
@@ -119,6 +126,7 @@ export function TimedRound({
   wrongGuesses,
   lastWrongGuess,
   result,
+  aiSolvedSeconds = null,
   isLastRound,
   streak = 0,
   pending = false,
@@ -212,6 +220,8 @@ export function TimedRound({
         )}
       </div>
       {justWon ? <Confetti /> : null}
+      {/* The AI's time as a target, from Start round on, so it doesn't jump in when the clock starts. */}
+      {over ? null : <AiBadge aiSolvedSeconds={aiSolvedSeconds} />}
 
       {phase === "ready" ? (
         <div className="flex flex-col items-center gap-2 text-center">
@@ -244,6 +254,7 @@ export function TimedRound({
           phase={phase}
           result={result}
           tier={tier}
+          ai={result ? <AiBadge aiSolvedSeconds={aiSolvedSeconds} result={{ outcome: phase, seconds: result.seconds }} /> : null}
           isLastRound={isLastRound}
           pending={pending}
           onNext={onNext}
@@ -674,6 +685,7 @@ function RoundOver({
   phase,
   result,
   tier,
+  ai,
   isLastRound,
   pending,
   onNext,
@@ -681,6 +693,8 @@ function RoundOver({
   phase: "correct" | "timedOut";
   result: TimedRoundProps["result"];
   tier: SpeedTier | null;
+  /** How the player did against the AI (#278), or nothing. */
+  ai: ReactNode;
   isLastRound: boolean;
   pending: boolean;
   onNext: () => void;
@@ -723,6 +737,7 @@ function RoundOver({
           {speedLabel(tier)}
         </p>
       ) : null}
+      {ai}
       {result?.credit ? <Credit credit={result.credit} /> : null}
       <Button ref={next} disabled={pending} onClick={onNext} className="mt-1">
         {isLastRound ? "See results" : "Next image"}

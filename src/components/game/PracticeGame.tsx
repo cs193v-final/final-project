@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { GameError, GameResult } from "@/game/game-result";
 import type { GameAction, GameView, Puzzle } from "@/game/types";
+import { AiBadge } from "./AiBadge";
 import { Confetti } from "./Confetti";
 import { FinalScore } from "./FinalScore";
 import { GuessPanel } from "./GuessPanel";
@@ -365,6 +366,8 @@ export function PracticeGame({
           {solvedRound !== null && <Confetti />}
         </div>
         {round.state === "ready" ? <RoundValue state={round.state} seconds={seconds} scoring={view.scoring} /> : null}
+        {/* Beat the AI (#278): the AI's time as a target until the round is over. */}
+        {roundResult === undefined ? <AiBadge aiSolvedSeconds={round.aiSolvedSeconds} /> : null}
       </div>
 
       <GuessPanel
@@ -380,6 +383,7 @@ export function PracticeGame({
           roundResult === undefined ? null : (
             <>
               <RoundValue state={round.state} seconds={seconds} scoring={view.scoring} result={roundResult} />
+              <AiBadge aiSolvedSeconds={round.aiSolvedSeconds} result={roundResult} />
               {round.credit ? <Credit credit={round.credit} /> : null}
             </>
           )
