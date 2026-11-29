@@ -1,54 +1,22 @@
 import { expect, test } from "@playwright/test";
-import pg from "pg";
 
-import { dailyDateFor } from "@/game/daily-date";
+import sample from "@/puzzles/sample.json" with { type: "json" };
+
+import { E2E_DAILY_THEME as THEME, E2E_PUZZLE_IDS as puzzleIds, scheduleE2eDaily } from "./e2e-content";
+import { guess, startRound } from "./helpers";
 
 // The daily challenge end to end (#58), on a real database: the intro, a whole
 // game, and "one game per player per day" across a reload. Needs a migrated
 // and seeded database (CI runs `db:migrate` and `db:seed` first), because it
-// schedules today's daily with the practice puzzles. Those are the only
-// puzzles in the public repo, so no private content is involved.
-//
-// Today already has real content scheduled (say, a dev database with the
-// Fruit day)? Then the test is skipped rather than replacing it.
-
-import practicePack from "@/puzzles/practice-pack.json" with { type: "json" };
-import sample from "@/puzzles/sample.json" with { type: "json" };
-import { guess, startRound } from "./helpers";
-
-const THEME = "Practice mix (e2e)";
-const puzzleIds: string[] = practicePack.packs[0]!.puzzleIds;
+// schedules today's daily with the practice puzzles (e2e/e2e-content.ts).
+// Today already has real content scheduled? Then the test is skipped rather
+// than replacing it.
 
 let scheduledHere = false;
 
 test.beforeAll(async () => {
-  const url = process.env.DATABASE_URL;
-  test.skip(!url, "needs DATABASE_URL (a migrated and seeded database)");
-  const date = dailyDateFor(new Date());
-  const packId = `pk-e2e-daily-${date}`;
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  try {
-    const existing = await client.query<{ pack_id: string }>("SELECT pack_id FROM daily_schedule WHERE date = $1", [date]);
-    if (existing.rows[0] && existing.rows[0].pack_id !== packId) return; // real content: leave it
-    await client.query(
-      "INSERT INTO packs (id, kind, title, theme) VALUES ($1, 'daily', $2, $2) ON CONFLICT (id) DO NOTHING",
-      [packId, THEME],
-    );
-    for (const [i, puzzleId] of puzzleIds.entries()) {
-      await client.query(
-        "INSERT INTO pack_puzzles (pack_id, puzzle_id, position) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        [packId, puzzleId, i + 1],
-      );
-    }
-    await client.query("INSERT INTO daily_schedule (date, pack_id) VALUES ($1, $2) ON CONFLICT (date) DO NOTHING", [
-      date,
-      packId,
-    ]);
-    scheduledHere = true;
-  } finally {
-    await client.end();
-  }
+  test.skip(!process.env.DATABASE_URL, "needs DATABASE_URL (a migrated and seeded database)");
+  scheduledHere = await scheduleE2eDaily();
 });
 
 // Cleanup runs once after every project: e2e/global-teardown.ts.

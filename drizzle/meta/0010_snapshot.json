@@ -1,5 +1,5 @@
 {
-  "id": "3b605e45-c0ad-4bd1-ae84-c5d6d63ac6c6",
+  "id": "b7db4e81-8f1f-44ad-8745-da5ee80d3f62",
   "prevId": "64fe0d47-b9d6-4318-b0ee-d74f3d041172",
   "version": "7",
   "dialect": "postgresql",
@@ -95,11 +95,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "seconds": {
-          "name": "seconds",
-          "type": "double precision",
+        "reveal_level_reached": {
+          "name": "reveal_level_reached",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "wrong_guesses": {
           "name": "wrong_guesses",
@@ -113,29 +113,23 @@
           "primaryKey": false,
           "notNull": true
         },
-        "reveal_level_reached": {
-          "name": "reveal_level_reached",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "base_points": {
           "name": "base_points",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "reveal_penalty": {
           "name": "reveal_penalty",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "wrong_guess_penalty": {
           "name": "wrong_guess_penalty",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "finished_at": {
           "name": "finished_at",
@@ -213,14 +207,6 @@
         "game_rounds_wrong_guesses_min": {
           "name": "game_rounds_wrong_guesses_min",
           "value": "\"game_rounds\".\"wrong_guesses\" >= 0"
-        },
-        "game_rounds_seconds_min": {
-          "name": "game_rounds_seconds_min",
-          "value": "\"game_rounds\".\"seconds\" >= 0"
-        },
-        "game_rounds_timed_or_old": {
-          "name": "game_rounds_timed_or_old",
-          "value": "(\"game_rounds\".\"seconds\" IS NOT NULL AND \"game_rounds\".\"reveal_level_reached\" IS NULL AND \"game_rounds\".\"base_points\" IS NULL AND \"game_rounds\".\"reveal_penalty\" IS NULL AND \"game_rounds\".\"wrong_guess_penalty\" IS NULL) OR (\"game_rounds\".\"seconds\" IS NULL AND \"game_rounds\".\"reveal_level_reached\" IS NOT NULL AND \"game_rounds\".\"base_points\" IS NOT NULL AND \"game_rounds\".\"reveal_penalty\" IS NOT NULL AND \"game_rounds\".\"wrong_guess_penalty\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1128,7 +1114,9 @@
         "thermal",
         "swirl",
         "zoom",
-        "tiles"
+        "tiles",
+        "kaleidoscope",
+        "shards"
       ]
     },
     "public.round_outcome": {
@@ -1136,8 +1124,7 @@
       "schema": "public",
       "values": [
         "correct",
-        "skipped",
-        "timedOut"
+        "skipped"
       ]
     }
   },

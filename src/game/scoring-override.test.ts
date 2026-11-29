@@ -47,8 +47,8 @@ describe("resolveScoringConfig (timed fields since #255)", () => {
   it("validates the merged result, not just the fields given", () => {
     // minPoints 100 from the default would be above maxPoints 50.
     expect(() => resolveScoringConfig({ maxPoints: 50 })).toThrow(/minPoints can't be more than maxPoints/);
-    // A limit of 20 s is fine on its own but comes before the default clear time of 25 s.
-    expect(() => resolveScoringConfig({ limitSeconds: 20 })).toThrow(/limitSeconds/);
+    // A limit just under the default clear time is fine on its own but comes before it.
+    expect(() => resolveScoringConfig({ limitSeconds: TIMED_SCORING_CONFIG.revealSeconds - 1 })).toThrow(/limitSeconds/);
     expect(() => resolveScoringConfig({ maxPoints: 50 })).toThrow(ScoringConfigError);
   });
 

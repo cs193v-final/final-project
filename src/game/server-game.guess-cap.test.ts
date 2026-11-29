@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { SAMPLE_PUZZLES } from "../puzzles/index.ts";
 import { START_GRACE_SECONDS } from "./round.ts";
+import { MAX_SCORING_VALUE, scoreRound } from "./scoring.ts";
 import {
   act,
   GameConflictError,
@@ -146,5 +147,24 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
         MAX_WRONG_GUESSES_PER_ROUND,
       );
     }
+  });
+});
+
+describe("a stored round can't overflow (#236)", () => {
+  const INTEGER_MAX = 2_147_483_647; // Postgres `integer` (game_rounds.points, game_rounds.wrong_guesses)
+
+  // Timed rounds (#255) store no wrong-guess penalty (wrong guesses cost
+  // nothing); the cap (#209) bounds the count, and its own tests check the
+  // next guess is refused.
+  it("fits in integer columns at the guess cap and the largest allowed points", () => {
+    const config: TimedScoringConfig = { maxPoints: MAX_SCORING_VALUE, minPoints: 0, revealSeconds: 25, limitSeconds: 30, curve: 2 };
+    const events = [
+      ...Array.from({ length: MAX_WRONG_GUESSES_PER_ROUND }, () => ({ type: "wrongGuess" as const, puzzleId: "p1" })),
+      { type: "correct" as const, puzzleId: "p1", seconds: 0 },
+    ];
+    const result = scoreRound(events, config);
+    expect(result.points).toBe(MAX_SCORING_VALUE);
+    expect(result.points).toBeLessThanOrEqual(INTEGER_MAX);
+    expect(result.wrongGuesses).toBe(MAX_WRONG_GUESSES_PER_ROUND);
   });
 });

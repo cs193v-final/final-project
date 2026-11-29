@@ -1,6 +1,6 @@
-// Migration 0010 (timed rounds, #255) on a database that already has rows:
-// it applies the migrations up to 0009, writes games, rounds and pack scoring
-// overrides the way the old code did, then applies 0010 and checks the old
+// Migration 0011 (timed rounds, #255) on a database that already has rows:
+// it applies the migrations up to 0010, writes games, rounds and pack scoring
+// overrides the way the old code did, then applies 0011 and checks the old
 // values are kept, new timed rounds fit, old unfinished non-daily games are
 // ended and old-shape scoring overrides are dropped. PGlite, no network.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,15 +20,15 @@ const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url)
 type Journal = { entries: { idx: number; tag: string }[] };
 
 let pg: PGlite;
-let before: string; // a copy of drizzle/ that stops at 0009
+let before: string; // a copy of drizzle/ that stops at 0010
 let ids: { practiceUnfinished: string; practiceFinished: string; dailyUnfinished: string; finishedAt: Date };
 
 beforeAll(async () => {
-  before = mkdtempSync(join(tmpdir(), "migrations-0009-"));
+  before = mkdtempSync(join(tmpdir(), "migrations-0010-"));
   cpSync(migrationsFolder, before, { recursive: true });
   const journal = JSON.parse(readFileSync(join(before, "meta/_journal.json"), "utf8")) as Journal;
-  expect(journal.entries.find((e) => e.idx === 10)?.tag).toBe("0010_timed_rounds");
-  journal.entries = journal.entries.filter((e) => e.idx < 10);
+  expect(journal.entries.find((e) => e.idx === 11)?.tag).toBe("0011_timed_rounds");
+  journal.entries = journal.entries.filter((e) => e.idx < 11);
   writeFileSync(join(before, "meta/_journal.json"), JSON.stringify(journal));
 
   pg = new PGlite();
@@ -68,7 +68,7 @@ beforeAll(async () => {
     finishedAt: practiceFinished.finished_at,
   };
 
-  // Now the rest, 0010 included.
+  // Now the rest, 0011 included.
   await migrate(db, { migrationsFolder });
 }, 60_000);
 
@@ -79,7 +79,7 @@ afterAll(async () => {
 
 const rows = async <T>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
 
-describe("migration 0010 on tables that already have rows (#255)", () => {
+describe("migration 0011 on tables that already have rows (#255)", () => {
   it("keeps old finished rounds as they were, with no time", async () => {
     expect(
       await rows(

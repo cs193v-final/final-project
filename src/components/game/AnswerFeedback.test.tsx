@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -78,6 +78,9 @@ function animated(): HTMLElement[] {
 }
 const shakes = () => animated().filter((el) => el.hasAttribute("data-guess-row"));
 const pops = () => animated().filter((el) => el.hasAttribute("data-image-box"));
+const pulses = () => animated().filter((el) => el.hasAttribute("data-worth-points"));
+const chips = () => animated().filter((el) => el.hasAttribute("data-penalty-chip"));
+const corners = () => animated().filter((el) => el.hasAttribute("data-corners"));
 
 /** Renders the game (a new one, or `initial` as loaded on the server), waits for its first image and starts its round if it's ready. */
 async function setup({ server = backend(), initial = null }: { server?: Backend; initial?: GameResult | null } = {}) {
@@ -114,8 +117,11 @@ describe("answer feedback with motion allowed", () => {
     const { guess, icon, confetti } = await setup();
     await guess("bay bridge", "“bay bridge” isn't it");
 
-    expect(animated()).toHaveLength(1);
+    // Only the shake: wrong guesses cost nothing (#255), so no pulse or penalty chip (#183). No pop.
     expect(shakes()).toHaveLength(1);
+    expect(pulses()).toHaveLength(0);
+    expect(chips()).toHaveLength(0);
+    expect(animated()).toHaveLength(1);
     expect(icon()).toHaveTextContent("✗");
     expect(icon()).toHaveAttribute("aria-hidden", "true");
     expect(confetti()).not.toBeInTheDocument();
@@ -248,6 +254,55 @@ describe("answer feedback with motion allowed", () => {
     expect(status()).toHaveTextContent("Correct! It's Golden Gate Bridge.");
     expect(confetti()).not.toBeInTheDocument();
     expect(animated()).toHaveLength(0);
+  });
+});
+
+// Spec for the monitor's game feel (#183), on timed rounds (#255): wrong
+// guesses cost nothing and there's no zoom out, so no penalty chip; a wrong
+// guess rings the photo in Peach and a solve floats "+points". Only for moves
+// made on screen, and nothing moves with reduced motion.
+describe("the monitor's game feel (#183)", () => {
+  const float = () => document.querySelector("[data-points-float]");
+
+  it("rings the photo in Peach on a wrong guess, with no penalty chip", async () => {
+    fakeMotionSetting(false);
+    const { guess } = await setup();
+    await guess("bay bridge", "isn't it");
+    expect(document.querySelector("[data-penalty-chip]")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-wrong-flash]")).toHaveAttribute("data-wrong-flash", "on");
+    expect(corners()).toHaveLength(0);
+  });
+
+  it("floats “+points” off the photo for a solve made here, but not for one a refresh resumes", async () => {
+    fakeMotionSetting(false);
+    const { guess } = await setup();
+    await guess("golden gate bridge", "Correct!");
+    expect(float()).toHaveTextContent(/^\+\d+$/u);
+    cleanup();
+
+    const server = backend();
+    const initial = await gameAfter(server, [{ type: "guess", guess: "golden gate bridge" }]);
+    await setup({ server, initial });
+    expect(float()).not.toBeInTheDocument();
+  });
+
+  it("starts still when a refresh resumes a round with a miss", async () => {
+    fakeMotionSetting(false);
+    const server = backend();
+    const initial = await gameAfter(server, [{ type: "guess", guess: "bay bridge" }]);
+    await setup({ server, initial });
+    expect(document.querySelector("[data-wrong-flash]")).toHaveAttribute("data-wrong-flash", "off");
+    expect(pulses()).toHaveLength(0);
+    expect(chips()).toHaveLength(0);
+    expect(animated()).toHaveLength(0);
+  });
+
+  it("with reduced motion: no float", async () => {
+    fakeMotionSetting(true);
+    const { guess } = await setup();
+    await guess("golden gate bridge", "Correct!");
+    expect(float()).not.toBeInTheDocument();
+    expect(animate).not.toHaveBeenCalled();
   });
 });
 
