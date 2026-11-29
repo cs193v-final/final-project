@@ -123,7 +123,7 @@ export function RoundPreview({
       <TimedRound
         key={index}
         phase={round.phase}
-        imageSrc={round.phase === "ready" ? null : photo.imageUrl}
+        imageSrc={photo.imageUrl}
         effect={photo.effect}
         focus={photo.focus}
         seed={photo.seed}

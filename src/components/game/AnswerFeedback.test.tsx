@@ -8,6 +8,7 @@ import { parsePuzzle } from "@/game/puzzles";
 import { TIMED_SCORING_CONFIG } from "@/game/scoring-config";
 import { act as playMove, getGame, MemoryGameStore, puzzleSourceFrom, startGame, type GameOwner } from "@/game/server-game";
 import type { GameAction, Pack, Puzzle } from "@/game/types";
+import { fakeCanvas, removeFakeCanvas, testPhoto } from "@/test/fakeCanvas";
 import { fakeAnimate, fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
 import { Confetti } from "./Confetti";
 import { PracticeGame } from "./PracticeGame";
@@ -65,10 +66,13 @@ async function gameAfter(server: Backend, moves: GameAction[]): Promise<GameResu
 let animate: Mock;
 beforeEach(() => {
   animate = fakeAnimate();
+  // Every photo loads at once, so Start round (which waits for it, #279) is on.
+  fakeCanvas({}, { otherwise: testPhoto() });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   removeFakeAnimate();
+  removeFakeCanvas();
   window.history.replaceState(null, "", "/");
 });
 

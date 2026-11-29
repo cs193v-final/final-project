@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { Round } from "@/game/round";
 import { Button, CARD, TextInput } from "../ui/controls";
 import { SHAKE, SHAKE_TIMING, useAnimateOn } from "./motion";
+import { photoStatusText, useStartAfterPhoto } from "./photo-preload";
+import { unlockAudio } from "./sound";
 import type { Feedback } from "./practice";
 
 /**
@@ -32,6 +34,12 @@ export type GuessPanelProps = {
    * typing the next guess doesn't lose keystrokes.
    */
   pending?: boolean;
+  /**
+   * The round's photo (`PublicRound.imageSrc`). While the round is ready, it's
+   * loaded here, not shown, and a press of Start round waits for it (#279).
+   * Missing: nothing to wait for.
+   */
+  photoSrc?: string | undefined;
   /** Starts the round's clock (#255). */
   onStart: () => void;
   onGuess: (guess: string) => void;
@@ -68,13 +76,15 @@ function feedbackText(feedback: Feedback): string {
  * result card (#183), like the timed round's, with `result` and Next image
  * under it.
  */
-export function GuessPanel({ round, feedback, isLastRound, pending = false, onStart, onGuess, onNext, result }: GuessPanelProps) {
+export function GuessPanel({ round, feedback, isLastRound, pending = false, photoSrc, onStart, onGuess, onNext, result }: GuessPanelProps) {
   const [guess, setGuess] = useState("");
   const inputId = useId();
   const nextButton = useRef<HTMLButtonElement>(null);
   const ready = round.state === "ready";
   const playing = round.state === "playing";
   const over = !ready && !playing;
+  // Load the photo before the clock can start (#279).
+  const photo = useStartAfterPhoto(ready ? photoSrc : undefined, onStart);
 
   // When the round ends, move focus to the next step so keyboard and
   // screen-reader users aren't left on a control that disappeared.
@@ -101,13 +111,15 @@ export function GuessPanel({ round, feedback, isLastRound, pending = false, onSt
     SHAKE_TIMING,
   );
 
-  const message = feedbackText(feedback);
-  const icon = feedbackIcon(feedback);
+  // On the ready screen the status line says how the photo is loading.
+  const photoText = ready ? photoStatusText(photo.status, photo.queued) : "";
+  const message = photoText || feedbackText(feedback);
+  const icon = photoText ? null : feedbackIcon(feedback);
   // Rust is the error ink in both modes (globals.css lightens it in the dark).
   const tone =
     feedback.kind === "correct"
       ? "text-emerald-700 dark:text-emerald-400"
-      : feedback.kind === "incorrect" || feedback.kind === "empty"
+      : feedback.kind === "incorrect" || feedback.kind === "empty" || (ready && photo.status === "failed")
         ? "text-rust"
         : playing
           ? "text-zinc-700 dark:text-zinc-300"
@@ -117,9 +129,25 @@ export function GuessPanel({ round, feedback, isLastRound, pending = false, onSt
     <section aria-label="Your guess" className="flex w-full max-w-md flex-col gap-3">
       {ready ? (
         // The screen's main action before the clock starts, so it has focus (keyboard: Enter starts).
-        <Button disabled={pending} onClick={onStart} className="self-start" autoFocus>
-          Start round
-        </Button>
+        // Pressed before the photo is in, it waits for it (#279), marked aria-disabled so it keeps focus.
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            disabled={pending || photo.queued || photo.status === "failed"}
+            onClick={() => {
+              // The click is what lets the browser play the round's sounds, even if the start waits for the photo.
+              unlockAudio();
+              photo.press();
+            }}
+            autoFocus
+          >
+            Start round
+          </Button>
+          {photo.status === "failed" ? (
+            <Button variant="secondary" onClick={photo.retry}>
+              Try again
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {/* The form and the result card share one status line, at the same place
           in the tree, so it's never re-created and screen readers hear each change. */}

@@ -146,8 +146,8 @@ export interface PuzzleSource {
 /**
  * Where each puzzle's pre-cut level images are (#57): one `/img/<id>.webp`
  * URL per zoom level, tightest first. Server-only. Timed rounds (#255) only
- * use the last one, the full photo, and only once the round has started; the
- * other levels are no longer sent.
+ * use the last one, the full photo, sent for the current round only (from its
+ * ready screen, #279); the other levels are no longer sent.
  */
 export interface LevelImageSource {
   /**
@@ -319,9 +319,12 @@ export function parseGameAction(value: unknown): GameAction {
 // ---------------------------------------------------------------------------
 
 /**
- * The URL of the current round's full photo (timed rounds, #255), or
- * undefined while the round is `ready`: the photo is sent only once its clock
- * has started, so the intro or a ready screen can't show it early.
+ * The URL of the current round's full photo (timed rounds, #255), in every
+ * state of the round, `ready` included (#279): the browser loads and decodes
+ * it on the ready screen, without showing it, and turns on Start round only
+ * once it can draw the first frame. So the download never comes out of the
+ * player's clock, which the server still starts at `start`. Only the current
+ * round's photo is ever sent, never a later one.
  * - **Cut** (#57): the last level image, which is the full photo.
  * - **Not cut:** a public practice image is sent by its `imageUrl`. Any other
  *   puzzle throws, so a private daily or Stanford original is never linked.
@@ -339,7 +342,6 @@ function roundPhoto(
   if (full === undefined && levelSrcs !== undefined && !puzzle.imageUrl.startsWith(PUBLIC_IMAGE_PREFIX)) {
     throw new Error(`toGameView: puzzle ${puzzle.id} has no cut images (run npm run db:seed)`);
   }
-  if (round.state === "ready") return undefined;
   return full ?? puzzle.imageUrl;
 }
 
@@ -350,8 +352,8 @@ function roundPhoto(
  * `LevelImageSource`.
  *
  * Fields are copied one by one onto a fresh object, never spread from a
- * `Puzzle`, so new puzzle fields can't leak by accident. The photo is added
- * only once the round has started; `answer` and `credit` only once it's
+ * `Puzzle`, so new puzzle fields can't leak by accident. The photo is the
+ * current round's only (#279); `answer` and `credit` are added only once it's
  * over; accepted answers and `startedAt` are never sent.
  */
 export function toGameView(
@@ -465,7 +467,8 @@ function nowOf(deps: GameDeps): number {
 /**
  * Start a new game of `pack` for `owner`, scored with `scoring` (timed,
  * #256), which is stored with the game. Every round starts `ready`: no clock
- * and no photo until the player sends `start`.
+ * until the player sends `start`. The photo's URL is already in the view, so
+ * the browser can load it first (#279).
  */
 export async function startGame(
   deps: GameDeps,
@@ -675,8 +678,8 @@ async function viewOf(deps: GameDeps, game: StoredGame, puzzles: readonly Puzzle
 
 /**
  * The cut images `toGameView` needs for `state` (#57): only the current
- * puzzle's URLs are looked up, and `toGameView` sends only the full photo,
- * once the round has started. Throws if the current puzzle can't be shown (a
+ * puzzle's URLs are looked up, and `toGameView` sends only the full photo.
+ * Throws if the current puzzle can't be shown (a
  * private puzzle that isn't cut), so call it **before** storing `state`:
  * otherwise the game would be saved at a puzzle that fails on every later load.
  */

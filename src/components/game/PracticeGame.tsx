@@ -331,8 +331,8 @@ export function PracticeGame({
 
       <div className="flex w-full max-w-md flex-col items-center gap-3">
         <div ref={imageBox} data-image-box className="relative flex w-full justify-center">
-          {round.imageSrc === undefined ? (
-            // No photo until the round starts: the server doesn't send it before then (#255).
+          {round.imageSrc === undefined || round.state === "ready" ? (
+            // No photo until the round starts. Its URL is already here (#279): GuessPanel loads it, unseen, before Start round.
             <div
               data-photo-placeholder
               className="flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-zinc-200 text-sm text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
@@ -373,6 +373,7 @@ export function PracticeGame({
         feedback={feedback}
         pending={pending}
         isLastRound={round.position === round.puzzleCount}
+        photoSrc={round.imageSrc}
         onStart={() => void send({ type: "start" })}
         onGuess={(guess) => void send({ type: "guess", guess })}
         onNext={() => void send({ type: "next" })}
