@@ -85,7 +85,7 @@ describe("DailyPlay", () => {
     render(<DailyPlay intro={INTRO} initial={moved} start={server.start} act={server.act} get={server.get} loadStats={server.stats} />);
     expect(screen.queryByRole("heading", { name: "Today: Fruit" })).not.toBeInTheDocument();
     expect(await screen.findByText("Image 1 of 2")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("“zebra” isn't it (1 wrong guess). Keep going.");
+    expect(screen.getByRole("status")).toHaveTextContent("Not it: “zebra” (1 wrong guess). Keep going.");
   });
 
   it("after the last image shows the result with no Play again, Share, Home, and asks for that day's stats", async () => {
