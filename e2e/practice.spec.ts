@@ -367,6 +367,53 @@ test("the controls under the image stay in the same place for a wide and a tall 
   expect(Math.abs(wide.guessY - tall.guessY)).toBeLessThanOrEqual(1);
 });
 
+test.describe("a round fits the window, so Home is always in view (#328)", () => {
+  /** The page doesn't scroll, and Home (header and page) and `control` are fully on screen. */
+  async function expectFits(page: Page, control: ReturnType<Page["getByRole"]>) {
+    const { scrollHeight, innerHeight } = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(scrollHeight).toBeLessThanOrEqual(innerHeight);
+    await expect(page.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Home" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("navigation", { name: "Site" })).toBeInViewport({ ratio: 1 });
+    await expect(control).toBeInViewport({ ratio: 1 });
+    // The footer's switches make way, and with no Pause switch on screen the sky holds still (WCAG 2.2.2).
+    await expect(page.getByRole("button", { name: "Pause clouds" })).toBeHidden();
+    const moving = await page.evaluate(() =>
+      [...document.querySelectorAll(".sky-cloud")].filter((c) => getComputedStyle(c).animationPlayState !== "paused").length,
+    );
+    expect(moving).toBe(0);
+  }
+
+  test("before Start, while playing and once it's over, with the photo in view", async ({ page }) => {
+    await page.goto("/play");
+    await expect(startRoundButton(page)).toBeVisible({ timeout: 10_000 });
+    await expectFits(page, startRoundButton(page));
+
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
+    await expectFits(page, guessBox(page));
+    await expect(hiddenPhoto(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("progressbar", { name: "Time" })).toBeInViewport({ ratio: 1 });
+
+    await guess(page, puzzleAt(0).answer);
+    const next = page.getByRole("button", { name: /Next image|See results/ });
+    await expectFits(page, next);
+    await expect(page.getByRole("img", { name: "The photo, fully clear" })).toBeInViewport({ ratio: 1 });
+  });
+
+  test("a window too short to fit a round (a phone held sideways) scrolls as usual instead", async ({ page }) => {
+    await page.setViewportSize({ width: 740, height: 390 });
+    await page.goto("/play");
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
+    const box = await page.locator("[data-photo-fit]").boundingBox();
+    expect(box!.height).toBeGreaterThan(200); // full size, not squeezed into the window
+    await expect(page.getByRole("button", { name: "Pause clouds" })).toBeVisible();
+  });
+});
+
 // The in-app Animations switch (#183, #303) overrides the system's Reduce
 // motion setting for the CSS motion too, not just the JS effects: Tailwind's
 // motion-reduce: variant follows :root[data-reduced-motion].

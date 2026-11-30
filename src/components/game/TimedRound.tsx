@@ -60,6 +60,12 @@ export type TimedRoundProps = {
   /** A move is on its way to the server: buttons are marked disabled and ignored. */
   pending?: boolean;
   /**
+   * Leave out the Sound switch: the page shows it elsewhere (the game's score
+   * row, so the round fits the window, #328). Then the top row only shows for
+   * a streak.
+   */
+  hideSoundToggle?: boolean;
+  /**
    * Lists the rules on the ready screen (#282): the same lines as the home
    * page's How to play, from `scoring`. For the game's first round, since a
    * player can land on a mode (the daily's share link) without seeing them.
@@ -130,6 +136,7 @@ export function TimedRound({
   streak = 0,
   pending = false,
   showRules = false,
+  hideSoundToggle = false,
   onStart,
   onGuess,
   onNext,
@@ -166,16 +173,21 @@ export function TimedRound({
   const rulesId = useId();
 
   return (
-    <div className="relative flex w-full max-w-md flex-col items-center gap-4">
-      <div className="flex min-h-10 w-full items-center justify-between gap-2">
-        {streakNow >= STREAK_SHOWN_FROM ? <StreakChip count={streakNow} /> : <span />}
-        <SoundToggle />
-      </div>
+    // min-h-0 down to the photo: while a round is on screen the page fits the window
+    // (globals.css, #328), and these boxes shrink so the photo gives up the room.
+    <div className="relative flex min-h-0 w-full max-w-md flex-col items-center gap-4">
+      {hideSoundToggle && streakNow < STREAK_SHOWN_FROM ? null : (
+        <div className="flex min-h-10 w-full items-center justify-between gap-2">
+          {streakNow >= STREAK_SHOWN_FROM ? <StreakChip count={streakNow} /> : <span />}
+          {hideSoundToggle ? null : <SoundToggle />}
+        </div>
+      )}
 
       {/* The "monitor" (#183): the photo in a deep-plum frame, with the score and clock on it. */}
       <div
         data-monitor
-        className={MONITOR}
+        data-phase={phase}
+        className={`${MONITOR} flex min-h-0 flex-col`}
       >
         {/* The instrument rows stay in every phase, so the monitor never changes height (#183). */}
         {phase === "playing" ? (
@@ -560,23 +572,26 @@ function PhotoStage({
   // A flash still running when the round ends would tint the "Correct!" photo.
   const flashOn = flashing && phase === "playing";
 
-  const frame = MONITOR_FRAME;
+  // The frame stays 4:3 and as large as its box allows (#328): full width
+  // normally, narrower when a short window makes the box shorter than 4:3.
+  const frame = MONITOR_FRAME.replace("w-full", "w-[min(100cqw,calc(100cqh*4/3))]");
 
   if (imageSrc === null || phase === "ready") {
     return (
-      <div
-        className={`${frame} ${MONITOR_EMPTY}`}
-      >
-        <div className="flex flex-col items-center gap-3 px-6 text-center">
-          <CropMark className="size-14" />
-          <p className="text-sm">The photo appears when you start.</p>
+      <PhotoFit>
+        <div className={`${frame} ${MONITOR_EMPTY}`}>
+          <div className="flex flex-col items-center gap-3 px-6 text-center">
+            <CropMark className="size-14" />
+            <p className="text-sm">The photo appears when you start.</p>
+          </div>
         </div>
-      </div>
+      </PhotoFit>
     );
   }
 
   return (
-    <div ref={popRef} className="w-full">
+    <PhotoFit>
+    <div ref={popRef} className="flex h-full w-full items-center justify-center">
       <div ref={box} data-photo-stage className={frame}>
         {phase === "playing" ? (
           <EffectCanvas
@@ -608,6 +623,22 @@ function PhotoStage({
           </span>
         ) : null}
       </div>
+    </div>
+    </PhotoFit>
+  );
+}
+
+/**
+ * The photo's box in the monitor (#328): 4:3 at the monitor's full width, but
+ * it shrinks when the page (fitted to the window during a round) has less
+ * height. A size container, so the frame inside sizes itself to the box with
+ * cq units and never spills over what's below. On a window too short to fit
+ * a round, the page doesn't fit it (globals.css) and the box stays 4:3.
+ */
+function PhotoFit({ children }: { children: React.ReactNode }) {
+  return (
+    <div data-photo-fit className="flex aspect-[4/3] min-h-0 w-full shrink items-center justify-center [container-type:size]">
+      {children}
     </div>
   );
 }

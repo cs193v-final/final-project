@@ -295,7 +295,8 @@ export function PracticeGame({
   const lastWrongGuess = view.lastOutcome?.kind === "incorrect" ? view.lastOutcome.normalizedGuess : undefined;
 
   return (
-    <div className="flex w-full flex-col items-center gap-3" aria-busy={pending}>
+    // data-game-round: a round is on screen, so the page fits the window (globals.css, #328).
+    <div data-game-round className="flex min-h-0 w-full flex-col items-center gap-3" aria-busy={pending}>
       <div className="flex w-full max-w-md items-center justify-between gap-2">
         <ScoreHeader
           index={round.position - 1}
@@ -303,6 +304,8 @@ export function PracticeGame({
           total={view.total}
           outcomes={view.results.map((r) => r.outcome)}
         />
+        {/* Here rather than in its own row on the round screen, and icon-only, so the round fits the window (#328). */}
+        <SoundToggle compact />
       </div>
 
       {/* key: each image gets a fresh round screen, so its clock, input and sounds start over. */}
@@ -327,6 +330,7 @@ export function PracticeGame({
         pending={pending}
         // The first round's ready screen lists the rules (#282): a player can land here straight from a share link.
         showRules={round.position === 1}
+        hideSoundToggle
         onStart={() => void send({ type: "start" })}
         onGuess={(guess) => void send({ type: "guess", guess })}
         onNext={() => void send({ type: "next" })}
