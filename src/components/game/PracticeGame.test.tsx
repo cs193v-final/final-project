@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runGameCall, type GameResult } from "@/game/game-result";
 import { START_GRACE_SECONDS } from "@/game/round";
+import { howToPlay } from "@/game/how-to-play";
 import { scoreAt } from "@/game/scoring";
 import {
   act,
@@ -220,7 +221,8 @@ describe("PracticeGame timed rounds (#255)", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByText("The photo appears when you start.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.getByText(/The score starts at/)).toHaveTextContent("The score starts at 10,000 and drains until you guess right.");
+    // Image 1's ready screen explains the rules (#282).
+    expect(screen.getByRole("region", { name: "How to play" })).toHaveTextContent("a correct guess scores 10,000 points");
 
     await user.click(screen.getByRole("button", { name: "Start round" }));
     // The puzzle's effect over the photo (#257), not the clear photo.
@@ -287,6 +289,22 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+
+describe("PracticeGame rules on the first round's ready screen (#282)", () => {
+  it("lists How to play from the game's scoring before image 1, and not again before image 2", async () => {
+    const { user, input, startRound } = await setup();
+    const rules = screen.getByRole("region", { name: "How to play" });
+    expect(within(rules).getAllByRole("listitem").map((li) => li.textContent)).toEqual([...howToPlay(CONFIG)]);
+
+    await startRound();
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+    await user.type(input(), "golden gate{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Next image" }));
+    expect(await screen.findByText("Image 2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start round" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+  });
+});
 
 describe("PracticeGame while a move is on its way to the server", () => {
   it("ignores a second Start round click until the first one's result arrives", async () => {

@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, frameSize } from "@/game/effects";
+import { howToPlay } from "@/game/how-to-play";
 import { scoreAt } from "@/game/scoring";
 import { formatPoints } from "@/game/round-clock";
 import type { TimedScoringConfig } from "@/game/types";
@@ -80,6 +81,31 @@ describe("before the round starts", () => {
     render(<TimedRound {...props({ phase: "ready", imageSrc: null, pending: true, onStart })} />);
     fireEvent.click(screen.getByRole("button", { name: "Start round" }));
     expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("with showRules (the first round, #282), lists the clear time, the limit and free wrong guesses from the config", () => {
+    // Not the default config: the numbers on screen come from the game's own scoring.
+    const scoring: TimedScoringConfig = { maxPoints: 5_000, minPoints: 50, revealSeconds: 9, limitSeconds: 14, curve: 2 };
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null, scoring, showRules: true })} />);
+    const rules = screen.getByRole("region", { name: "How to play" });
+    const items = within(rules).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual([...howToPlay(scoring)]);
+    expect(rules).toHaveTextContent("Once the photo is clear (9 seconds)");
+    expect(rules).toHaveTextContent("After 14 seconds the round ends with 0. Wrong guesses cost nothing.");
+    expect(rules).toHaveTextContent("a correct guess scores 5,000 points");
+    // Start round is still the screen's main action.
+    expect(screen.getByRole("button", { name: "Start round" })).toHaveFocus();
+  });
+
+  it("without showRules (later rounds), doesn't repeat the rules, only the one-line reminder", () => {
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null })} />);
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+    expect(screen.getByText(/starts at 10,000/)).toBeInTheDocument();
+  });
+
+  it("shows the rules only before the start, not once the round is playing", () => {
+    render(<TimedRound {...props({ phase: "playing", showRules: true })} />);
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
   });
 
   it("doesn't count time spent on the Start screen once the round starts", () => {
