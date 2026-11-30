@@ -175,11 +175,39 @@ describe("PracticeGame start and resume (#54)", () => {
       expect(url()).toBe("/play");
     });
 
-    it("doesn't either after Back or Forward", async () => {
+    it("doesn't either after Back or Forward to another page", async () => {
       const { finish } = slowStart();
+      // Back to home: the URL has already changed when popstate fires.
+      window.history.pushState(null, "", "/");
       window.dispatchEvent(new PopStateEvent("popstate"));
       await finish();
+      expect(url()).toBe("/");
+    });
+
+    it("still does after a same-page #fragment link like Skip to content, which fires popstate but stays on /play", async () => {
+      const { finish } = slowStart();
+      // A fragment link changes only the hash, so the path is still /play when popstate fires.
+      window.history.pushState(null, "", "/play#content");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await finish();
+      expect(url()).toMatch(/^\/play\?game=/);
+    });
+
+    it("puts the next game in the URL again on Play again after a leave that didn't happen", async () => {
+      const { finish } = slowStart();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("link", { name: "Leaderboard" })); // like a cancelled navigation: still on /play
+      await finish();
       expect(url()).toBe("/play");
+
+      for (const answer of ["golden gate", "big ben"]) {
+        await user.click(await screen.findByRole("button", { name: "Start round" }));
+        await user.type(await screen.findByRole("textbox", { name: "What is it?" }), `${answer}{Enter}`);
+        await user.click(await screen.findByRole("button", { name: /Next image|See results/ }));
+      }
+      await user.click(await screen.findByRole("button", { name: "Play again" }));
+      await screen.findByText("Image 1 of 2");
+      expect(url()).toMatch(/^\/play\?game=/);
     });
 
     it("still does for a link opened in a new tab (ctrl-click), or one to this same page", async () => {

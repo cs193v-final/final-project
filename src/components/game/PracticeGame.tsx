@@ -125,6 +125,8 @@ export function PracticeGame({
   }
 
   function newGame() {
+    // A new start (Play again, Try again): any earlier "leaving" was cancelled, so it doesn't stick.
+    leaving.current = false;
     return exclusive(async () => {
       const result = await start();
       if (!mounted.current) return;
@@ -187,6 +189,7 @@ export function PracticeGame({
   useEffect(() => {
     // Shown again (Next keeps a page's state when you come back to it): not leaving anymore.
     leaving.current = false;
+    const here = window.location.pathname;
     function onClick(event: MouseEvent) {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
@@ -195,7 +198,9 @@ export function PracticeGame({
       if (to.origin === window.location.origin && to.pathname !== window.location.pathname) leaving.current = true;
     }
     function onPopState() {
-      leaving.current = true;
+      // Only Back/Forward to another page: a same-page #fragment link (like
+      // "Skip to content") fires popstate too, and must not count (review of #322).
+      if (window.location.pathname !== here) leaving.current = true;
     }
     document.addEventListener("click", onClick, true);
     window.addEventListener("popstate", onPopState);
