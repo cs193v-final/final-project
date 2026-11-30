@@ -24,6 +24,12 @@
 // The effect previews use the game's own effects (src/game/effects, #257),
 // served to the page as JavaScript, so they match what players see.
 //
+// Under "Also accept", each photo lists suggested alternates (#304, see
+// src/images/alternates.ts), unticked; ticking one adds it. They come from
+// Wikidata (the only request this server sends anywhere, one at a time,
+// cached in content/cache/), WordNet (local, after `npm run wordnet:install`)
+// and plural forms.
+//
 // Runs directly in Node 24 (type stripping), so imports keep their `.ts`.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -34,6 +40,8 @@ import { parseArgs } from "node:util";
 
 import sharp from "sharp";
 
+import { createSuggester, fetchWithTimeout, parseSuggestionRequest, type Suggest } from "../src/images/alternates.ts";
+import { realSleep } from "../src/images/openverse.ts";
 import {
   exportPack,
   FILE_PATTERN,
@@ -47,6 +55,7 @@ import {
   saveReview,
   THEME_PATTERN,
 } from "../src/images/review.ts";
+import { loadWordNet } from "../src/images/wordnet.ts";
 import { assertNotCommittable, REPO_ROOT } from "./not-committable.ts";
 
 const MAX_BODY = 64 * 1024;
@@ -68,7 +77,11 @@ export function effectsModule(name: string): string | null {
   return js.replace(/(from\s+["']\.\/[a-z][a-z-]*)\.ts(["'])/gu, "$1.js$2");
 }
 
-export type ServerOptions = { contentDir: string; port: number };
+export type ServerOptions = {
+  contentDir: string;
+  port: number;
+  suggest?: Suggest; // tests pass their own, so they never reach Wikidata
+};
 
 /** Each theme folder with its counts, and whether it's been exported. */
 function themes(contentDir: string) {
@@ -109,8 +122,11 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 }
 
 /** The request handler, exported for tests. */
-export function createHandler({ contentDir, port }: ServerOptions) {
+export function createHandler({ contentDir, port, suggest: suggestOption }: ServerOptions) {
   const candidatesDir = join(contentDir, "candidates");
+  const suggest =
+    suggestOption ??
+    createSuggester({ cacheFile: join(contentDir, "cache", "alternates.json"), fetch: fetchWithTimeout, sleep: realSleep, wordnet: loadWordNet() });
   const page = readFileSync(join(import.meta.dirname, "../src/images/review-page.html"), "utf8");
   const previews = new Map<string, Buffer>();
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
@@ -163,6 +179,10 @@ export function createHandler({ contentDir, port }: ServerOptions) {
         const review = parseReview(await readBody(req));
         saveReview(themeDir, item, review);
         return send(res, 200, { ok: true, review });
+      }
+      if (req.method === "POST" && kind === "api" && item === "suggestions" && extra === undefined) {
+        const { answer, acceptedAnswers } = parseSuggestionRequest(await readBody(req));
+        return send(res, 200, await suggest(answer, acceptedAnswers));
       }
       if (req.method === "POST" && kind === "api" && item === "export" && extra === undefined) {
         const request = parseExportRequest(await readBody(req));

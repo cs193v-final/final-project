@@ -1,0 +1,12 @@
+{
+  "name": "zoom-out-wordnet",
+  "private": true,
+  "type": "module",
+  "description": "WordNet's own install for src/images/wordnet.ts (#304): the synonyms and broader terms behind the image picker's alternate-answer suggestions. Scripts only, kept out of the app's install (about 35 MB): npm run wordnet:install",
+  "engines": {
+    "node": ">=24.7 <25"
+  },
+  "dependencies": {
+    "wordnet-db": "3.1.14"
+  }
+}

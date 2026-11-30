@@ -52,7 +52,7 @@ Per-pack scoring (#64): `npm run db:scoring -- show <pack-id>`, `set <pack-id> <
 Stanford mode (#65) plays the one pack of kind `"stanford"`. Put it in a content file in `content/` (e.g. `content/stanford.json`, with its photos next to it and a `credit` on every puzzle), check it with `npm run db:seed -- --dry-run content/stanford.json`, then load it with `npm run db:seed -- content/stanford.json`. Until it's loaded, `/stanford` says the mode is coming soon. A seed may bring only one Stanford pack; to replace it with a new pack id, seed the new one and Stanford mode plays the newest.
 
 **Making content: the image picker and Beat the AI (#56, #179, #180).** Only needed if you add puzzles. Everything these scripts write stays in the git-ignored `content/` folder (or outside the repo); each script's header comment has every option.
-1. `npm run clip:install` once: installs CLIP into `tools/clip/` (about 735 MB), separately from the app. Its first run downloads the model (about 610 MB) into `tools/clip/.cache/`.
+1. `npm run clip:install` once: installs CLIP into `tools/clip/` (about 735 MB), separately from the app. Its first run downloads the model (about 610 MB) into `tools/clip/.cache/`. Also `npm run wordnet:install` once (about 35 MB, into `tools/wordnet/`): WordNet's synonyms for the review page's suggested alternates (#304).
 2. `npm run images:find -- --theme <theme> --answers "<answer>,<answer>"` downloads openly licensed candidate photos and their credits into `content/candidates/<theme>/`.
 3. `npm run images:review`, then open http://127.0.0.1:4180: pick each photo's effect and focus point, approve or reject it, and **Export pack** to `content/<theme>.json`.
 4. `npm run db:seed -- --dry-run`, then `npm run db:seed`, as above.

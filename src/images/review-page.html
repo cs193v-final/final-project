@@ -61,6 +61,12 @@ details.more[open] summary { margin-bottom: 2px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row label { color: var(--muted); font-size: 12px; min-width: 64px; }
 .row input[type=text] { flex: 1; }
+fieldset.suggest { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 4px 10px 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+fieldset.suggest legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+.suggestion { display: flex; gap: 6px; align-items: baseline; font-size: 13px; overflow-wrap: anywhere; }
+.suggestion input { accent-color: var(--accent); flex: 0 0 auto; }
+.suggestion .src { color: var(--muted); font-size: 12px; }
+.suggestion .flag { color: var(--bad); font-size: 12px; font-weight: 600; }
 .time { flex: 1; accent-color: var(--accent); }
 .tlabel { font-family: var(--mono); font-size: 12px; color: var(--muted); width: 44px; text-align: right; }
 .effects button { padding: 3px 8px; font-size: 13px; }
@@ -217,6 +223,9 @@ function saveDraft() {
 
 // ---------- rendering ----------
 const answerOf = (c) => c.review.answer || c.answer;
+// How a suggested alternate's source and flags read (src/images/alternates.ts).
+const SOURCE_NAMES = { wikidata: "Wikidata", wordnet: "WordNet", plural: "plural" };
+const FLAG_TEXT = { broad: "broader term: too easy?", short: "very short: a lucky guess?" };
 function render() {
   const n = (s) => candidates.filter((c) => c.review.status === s).length;
   $("counts").textContent = `${candidates.length} photos · ${n("pending")} to review · ${n("approved")} approved · ${n("rejected")} rejected`;
@@ -355,7 +364,61 @@ function card(c) {
     name.textContent = answerOf(c);
     void save(c, root);
   };
-  answer.onchange = alts.onchange = note.onchange = commitFields;
+  note.onchange = commitFields;
+
+  // Suggested alternates (#304): other names, synonyms and plurals the game
+  // wouldn't accept yet, unticked unless already listed. Ticking one adds it
+  // to "Also accept"; broad and very short ones are flagged.
+  const suggestMsg = el("p", { className: "credit", role: "status" });
+  const suggestList = el("div", { className: "suggest-list" });
+  const suggestBox = el("fieldset", { className: "suggest" }, el("legend", { textContent: "Suggested alternates" }), suggestList, suggestMsg);
+  const ticks = []; // { text, box } for each suggestion shown
+  let suggestedFor = null; // the answer the list was loaded for
+  const listedAlts = () => alts.value.split(",").map((s) => s.trim()).filter(Boolean);
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const syncTicks = () => { for (const t of ticks) t.box.checked = listedAlts().some((a) => same(a, t.text)); };
+  const setAlt = (text, on) => {
+    const rest = listedAlts().filter((a) => !same(a, text));
+    alts.value = (on ? [...rest, text] : rest).join(", ");
+    commitFields();
+  };
+  async function loadSuggestions() {
+    const forAnswer = answerOf(c);
+    if (suggestedFor === forAnswer) return;
+    suggestedFor = forAnswer;
+    ticks.length = 0;
+    suggestList.replaceChildren();
+    suggestMsg.textContent = "Looking up other names…";
+    let data;
+    try {
+      data = await api(`/api/${theme}/suggestions`, { method: "POST", body: JSON.stringify({ answer: forAnswer, acceptedAnswers: listedAlts() }) });
+    } catch (error) {
+      if (suggestedFor === forAnswer) { suggestedFor = null; suggestMsg.textContent = `No suggestions: ${error.message}`; }
+      return;
+    }
+    if (suggestedFor !== forAnswer) return; // the answer changed while this loaded
+    data.suggestions.forEach((s, i) => {
+      const box = el("input", { type: "checkbox", id: `sg-${c.id}-${i}`, checked: s.listed });
+      box.onchange = () => setAlt(s.text, box.checked);
+      ticks.push({ text: s.text, box });
+      const sources = s.sources.map((x) => SOURCE_NAMES[x] ?? x).join(", ");
+      const flags = s.flags.map((f) => el("span", { className: "flag", textContent: ` · ${FLAG_TEXT[f] ?? f}` }));
+      suggestList.append(el("div", { className: "suggestion" }, box,
+        el("label", { htmlFor: box.id }, s.text, el("span", { className: "src", textContent: ` · ${sources}` }), ...flags)));
+    });
+    syncTicks();
+    const lines = [data.suggestions.length === 0 ? "No suggestions the game doesn't already accept." : "Tick the ones a player might type. Unticked ones aren't accepted."];
+    if (data.wikidataItem) {
+      const { id, label, description } = data.wikidataItem;
+      lines.push(`Wikidata names are for “${label}”${description ? ` (${description})` : ""}: check it's the right thing.`);
+      suggestMsg.replaceChildren(lines.join(" "), " ",
+        el("a", { href: `https://www.wikidata.org/wiki/${encodeURIComponent(id)}`, target: "_blank", rel: "noopener noreferrer", textContent: id }));
+    } else {
+      suggestMsg.textContent = lines.join(" ");
+    }
+    for (const line of data.notes) suggestMsg.append(el("br"), line);
+  }
+  alts.onchange = () => { commitFields(); syncTicks(); };
 
   const setStatus = async (status) => {
     if (r.status === status) return;
@@ -382,11 +445,16 @@ function card(c) {
   credit.append(`${c.credit.source} · ${c.credit.license} · ${c.width}×${c.height}`, ...(link ? [" · ", link] : []));
   const title = el("p", { className: "credit", textContent: `Title: ${c.title || "(none)"}` });
   const extras = r.answer || (r.acceptedAnswers || []).length || r.note;
-  const more = el("details", { className: "more", open: Boolean(extras) }, el("summary", { textContent: "Answer, alternates and note" }),
+  const more = el("details", { className: "more", open: Boolean(extras) }, el("summary", { textContent: "Answer, alternates (with suggestions) and note" }),
     el("div", { className: "row" }, el("label", { htmlFor: answer.id, textContent: "Answer" }), answer),
     el("div", { className: "row" }, el("label", { htmlFor: alts.id, textContent: "Also accept" }), alts),
     el("p", { className: "credit", textContent: "Other names, spellings and plurals a player might type, separated by commas. Leave it empty if there are none." }),
+    suggestBox,
     note);
+  // Look suggestions up when the reviewer opens this, and again for a new answer.
+  more.addEventListener("toggle", () => { if (more.open) void loadSuggestions(); });
+  if (more.open) void loadSuggestions();
+  answer.onchange = () => { commitFields(); if (more.open) void loadSuggestions(); };
 
   root.append(stage, el("div", { className: "body" },
     el("div", { className: "row" }, name, el("span", { className: `pill ${r.status}`, textContent: r.status })),
