@@ -1,13 +1,16 @@
 // Spec for the image picker's first step (#179): which Openverse results are
-// kept, how they're credited and named, and how the downloader behaves.
-// All HTTP is mocked; no test touches the network.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// kept, how they're credited and named, and how finding behaves: previews
+// and details only, never an original (#327). All HTTP is mocked; no test
+// touches the network. Answers are practice-pack ones.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createHttp } from "./http.ts";
+import type { NasaItem } from "./nasa.ts";
 import {
   creditFor,
   fetchWithBackoff,
@@ -186,163 +189,268 @@ describe("findCandidates", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** A photo with its own random blocky pattern, so no two calls look alike (the duplicate check). */
-  const jpeg = (width: number, height: number) => {
+  /** A small photo with its own random blocky pattern, so no two calls look alike (the duplicate check). */
+  const jpeg = (width = 128, height = 85) => {
     const small = Buffer.from(Array.from({ length: 16 * 10 * 3 }, () => Math.floor(Math.random() * 256)));
     return sharp(small, { raw: { width: 16, height: 10, channels: 3 } }).resize(width, height, { kernel: "nearest" }).jpeg().toBuffer();
   };
 
-  /** A fake Openverse: search pages by answer, and image bytes by URL. */
-  function fakeOpenverse(pages: Record<string, OpenverseImage[][]>, images: Record<string, Buffer>) {
+  const original = (n: number) => `https://upload.wikimedia.org/wikipedia/commons/a/ab/Giraffe_${n}.jpg`;
+  const thumb = (n: number) => `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Giraffe_${n}.jpg/1280px-Giraffe_${n}.jpg`;
+
+  /** An Openverse result for Commons page `n`. */
+  const commonsPhoto = (n: number, extra: Partial<OpenverseImage> = {}) =>
+    photo({ id: `ov-${n}`, url: original(n), foreign_landing_url: `https://commons.wikimedia.org/w/index.php?curid=${n}`, source: "wikimedia", provider: "wikimedia", ...extra });
+
+  type Web = {
+    openverse?: Record<string, OpenverseImage[][]>; // search pages by answer
+    commons?: Record<number, { width: number; height: number; mime?: string }>; // the originals' real details
+    files?: Record<string, Buffer | number>; // image bytes by URL, or an HTTP status
+    nasa?: Record<string, NasaItem[][]>;
+    nasaMeta?: Record<string, Record<string, unknown>>; // metadata.json by URL
+  };
+
+  /** A fake Openverse, Commons, Wikimedia and NASA. */
+  function fakeWeb(web: Web) {
     const calls: string[] = [];
-    const fetchFn: Fetch = async (url) => {
+    const fetchFn = async (url: string) => {
       calls.push(url);
-      if (url.startsWith("https://api.openverse.org/")) {
-        const params = new URL(url).searchParams;
-        const list = pages[params.get("q")!] ?? [];
-        const page = Number(params.get("page"));
-        return Response.json({ results: list[page - 1] ?? [], page_count: list.length });
+      const u = new URL(url);
+      if (u.host === "api.openverse.org") {
+        const list = web.openverse?.[u.searchParams.get("q")!] ?? [];
+        return Response.json({ results: list[Number(u.searchParams.get("page")) - 1] ?? [], page_count: list.length });
       }
-      const bytes = images[url];
-      return bytes ? new Response(new Uint8Array(bytes), { status: 200 }) : new Response("", { status: 404 });
+      if (u.host === "commons.wikimedia.org") {
+        const pages = u.searchParams.get("pageids")!.split("|").map(Number).map((id) => {
+          const info = web.commons?.[id];
+          if (info === undefined) return { pageid: id, missing: true };
+          return { pageid: id, title: `File:Giraffe ${id}.jpg`, imageinfo: [{ size: 5_000_000, mime: "image/jpeg", sha1: `${id}`.padStart(40, "0"), url: original(id), thumburl: thumb(id), ...info }] };
+        });
+        return Response.json({ query: { pages } });
+      }
+      if (u.host === "images-api.nasa.gov") {
+        const list = web.nasa?.[u.searchParams.get("q")!] ?? [];
+        const page = Number(u.searchParams.get("page"));
+        return Response.json({ collection: { items: list[page - 1] ?? [], links: page < list.length ? [{ rel: "next" }] : [] } });
+      }
+      const meta = web.nasaMeta?.[url];
+      if (meta !== undefined) return Response.json(meta);
+      const file = web.files?.[url];
+      if (typeof file === "number") return new Response("", { status: file });
+      return file ? new Response(new Uint8Array(file), { status: 200 }) : new Response("", { status: 404 });
     };
     return { fetchFn, calls };
   }
 
-  function options(fetchFn: Fetch, extra: Partial<FindOptions> = {}): FindOptions {
-    const outDir = mkdtempSync(join(tmpdir(), "find-images-test-"));
-    dirs.push(outDir);
-    return { answers: ["red thing"], outDir, perAnswer: 2, minWidth: 3000, maxPages: 3, fetch: fetchFn, sleep: async () => {}, pauseMs: 0, log: () => {}, ...extra };
+  /** content/candidates/ with a fresh theme folder in it. */
+  function options(fetchFn: (url: string) => Promise<Response>, extra: Partial<FindOptions> = {}, theme = "giraffes"): FindOptions & { waits: number[] } {
+    const root = mkdtempSync(join(tmpdir(), "find-images-test-"));
+    dirs.push(root);
+    const waits: number[] = [];
+    let t = 0;
+    const http = createHttp({ fetch: fetchFn, sleep: async (ms) => { waits.push(ms); t += ms; }, now: () => t, log: () => {}, pauseMs: 0 });
+    return { answers: ["giraffe"], outDir: join(root, theme), perAnswer: 2, minWidth: 3000, maxPages: 3, http, log: () => {}, waits, ...extra };
   }
 
-  it("saves wide, allowed photos with random names and their credits, skipping the rest", async () => {
-    const big = await jpeg(3200, 2000);
-    const { fetchFn } = fakeOpenverse(
-      {
-        "red thing": [
+  it("saves a preview and the original's details for each kept photo, and never downloads an original", async () => {
+    const { fetchFn, calls } = fakeWeb({
+      openverse: {
+        giraffe: [
           [
-            photo({ id: "a", url: "https://img.example/a.jpg", title: "Red thing on a table" }),
-            photo({ id: "nc", url: "https://img.example/nc.jpg", license: "by-nc" }),
-            photo({ id: "small", url: "https://img.example/small.jpg", width: 1200 }),
+            commonsPhoto(1, { title: "Giraffe at sunset" }),
+            commonsPhoto(2, { license: "by-nc" }),
+            commonsPhoto(3, { width: 1200 }),
           ],
-          [photo({ id: "b", url: "https://img.example/b.jpg", license: "cc0", license_version: "1.0" })],
+          [commonsPhoto(4, { license: "cc0", license_version: "1.0" })],
         ],
       },
-      { "https://img.example/a.jpg": big, "https://img.example/b.jpg": await jpeg(3200, 2000) },
-    );
+      commons: { 1: { width: 5000, height: 3333 }, 2: { width: 5000, height: 3333 }, 3: { width: 1200, height: 800 }, 4: { width: 4000, height: 3000 } },
+      files: { [thumb(1)]: await jpeg(), [thumb(4)]: await jpeg() },
+    });
     const opts = options(fetchFn);
-    const { saved, skipped } = await findCandidates(opts);
+    const { saved, skipped, failed } = await findCandidates(opts);
 
-    expect(saved.map((c) => c.openverseId)).toEqual(["a", "b"]);
+    expect(saved.map((c) => c.sourceId)).toEqual(["ov-1", "ov-4"]);
     expect(skipped).toBe(2);
+    expect(failed).toBe(0);
+    expect(calls.some((url) => url.startsWith("https://upload.wikimedia.org/"))).toBe(false); // no originals
     const files = readdirSync(opts.outDir).filter((f) => f !== "candidates.json").sort();
-    expect(files).toEqual(saved.map((c) => c.file).sort());
+    expect(files).toEqual(saved.map((c) => c.preview).sort());
     for (const file of files) {
-      expect(file).toMatch(/^pz-[0-9a-f]{8}\.jpg$/u);
-      expect(file).not.toMatch(/red|thing|table/iu);
+      expect(file).toMatch(/^pz-[0-9a-f]{8}\.preview\.jpg$/u);
+      expect(file).not.toMatch(/giraffe|sunset/iu);
     }
-    const list = readCandidates(opts.outDir);
-    expect(list[0]).toMatchObject({ answer: "red thing", width: 3200, height: 2000, credit: { license: "CC BY-SA 4.0, cropped" } });
-    expect(list[1]!.credit.license).toBe("CC0 1.0");
+    const [first, second] = readCandidates(opts.outDir);
+    expect(first).toMatchObject({
+      answer: "giraffe",
+      file: `${first!.id}.jpg`, // where the original goes, once it's needed
+      preview: `${first!.id}.preview.jpg`,
+      width: 5000, // the original's, from Commons (Openverse said 4000)
+      height: 3333,
+      source: "openverse",
+      sourceId: "ov-1",
+      openverseId: "ov-1",
+      originalUrl: original(1),
+      sha1: "1".padStart(40, "0"),
+      credit: { license: "CC BY-SA 4.0, cropped" },
+    });
+    expect(second!.credit.license).toBe("CC0 1.0");
   });
 
-  it("checks the real width after downloading, since Openverse's numbers can be wrong", async () => {
-    const { fetchFn } = fakeOpenverse(
-      { "red thing": [[photo({ id: "liar", url: "https://img.example/liar.jpg", width: 5000 })]] },
-      { "https://img.example/liar.jpg": await jpeg(800, 600) },
-    );
+  it("checks the original's real width on Commons, since Openverse's numbers can be wrong, before downloading anything", async () => {
+    const { fetchFn, calls } = fakeWeb({ openverse: { giraffe: [[commonsPhoto(1, { width: 5000 })]] }, commons: { 1: { width: 2000, height: 1333 } }, files: { [thumb(1)]: await jpeg() } });
     const opts = options(fetchFn);
     const { saved, skipped } = await findCandidates(opts);
     expect(saved).toEqual([]);
     expect(skipped).toBe(1);
-    expect(readdirSync(opts.outDir)).toEqual([]);
+    expect(calls.some((url) => url.includes("wikimedia.org/wikipedia"))).toBe(false); // not even the preview
   });
 
-  it("skips a download that isn't an image", async () => {
-    const { fetchFn } = fakeOpenverse(
-      { "red thing": [[photo({ id: "html", url: "https://img.example/page.html" })]] },
-      { "https://img.example/page.html": Buffer.from("<html>not a photo</html>") },
-    );
+  it("looks up a whole search page on Commons in one request", async () => {
+    const { fetchFn, calls } = fakeWeb({
+      openverse: { giraffe: [[commonsPhoto(1), commonsPhoto(2), commonsPhoto(3)], [commonsPhoto(4), commonsPhoto(5)]] },
+      commons: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, { width: 4000, height: 3000 }])),
+      files: Object.fromEntries(await Promise.all([1, 2, 3, 4, 5].map(async (n) => [thumb(n), await jpeg()] as const))),
+    });
+    await findCandidates(options(fetchFn, { perAnswer: 5 }));
+    const lookups = calls.filter((url) => url.startsWith("https://commons.wikimedia.org/"));
+    expect(lookups.map((url) => new URL(url).searchParams.get("pageids"))).toEqual(["1|2|3", "4|5"]);
+  });
+
+  it("skips a preview that isn't an image", async () => {
+    const { fetchFn } = fakeWeb({ openverse: { giraffe: [[commonsPhoto(1)]] }, commons: { 1: { width: 4000, height: 3000 } }, files: { [thumb(1)]: Buffer.from("<html>not a photo</html>") } });
     expect((await findCandidates(options(fetchFn))).saved).toEqual([]);
   });
 
   it("adds to an earlier run without saving the same photo twice", async () => {
-    const big = await jpeg(3200, 2000);
-    const results = [[photo({ id: "a", url: "https://img.example/a.jpg" }), photo({ id: "b", url: "https://img.example/b.jpg" })]];
-    const { fetchFn } = fakeOpenverse({ "red thing": results }, { "https://img.example/a.jpg": big, "https://img.example/b.jpg": await jpeg(3200, 2000) });
+    const { fetchFn } = fakeWeb({
+      openverse: { giraffe: [[commonsPhoto(1), commonsPhoto(2)]] },
+      commons: { 1: { width: 4000, height: 3000 }, 2: { width: 4000, height: 3000 } },
+      files: { [thumb(1)]: await jpeg(), [thumb(2)]: await jpeg() },
+    });
     const opts = options(fetchFn, { perAnswer: 1 });
     await findCandidates(opts);
     await findCandidates(opts);
-    expect(readCandidates(opts.outDir).map((c) => c.openverseId)).toEqual(["a", "b"]);
+    expect(readCandidates(opts.outDir).map((c) => c.sourceId)).toEqual(["ov-1", "ov-2"]);
   });
 
-  it("makes one request at a time with a pause between them, and stops at --pages", async () => {
-    const { fetchFn, calls } = fakeOpenverse({ "red thing": [[], [], [], [], []].map(() => [photo({ license: "by-nd" })]) }, {});
-    const sleep = vi.fn().mockResolvedValue(undefined);
-    await findCandidates(options(fetchFn, { sleep, pauseMs: 1500, maxPages: 3 }));
+  it("sends search requests one at a time with a pause between them, and stops at --pages", async () => {
+    const { fetchFn, calls } = fakeWeb({ openverse: { giraffe: [[], [], [], [], []].map(() => [commonsPhoto(1, { license: "by-nd" })]) } });
+    const root = mkdtempSync(join(tmpdir(), "find-images-test-"));
+    dirs.push(root);
+    const waits: number[] = [];
+    let t = 0;
+    const http = createHttp({ fetch: fetchFn, sleep: async (ms) => { waits.push(ms); t += ms; }, now: () => t, log: () => {}, pauseMs: 1500 });
+    await findCandidates({ answers: ["giraffe"], outDir: join(root, "giraffes"), perAnswer: 2, minWidth: 3000, maxPages: 3, http, log: () => {} });
     expect(calls).toHaveLength(3);
-    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([1500, 1500]);
+    expect(waits).toEqual([1500, 1500]);
   });
 
   it("skips a copy of a photo already saved under another file, even resized or recompressed", async () => {
-    const original = await jpeg(4000, 2500);
-    const resized = await sharp(original).resize(3200, 2000).jpeg({ quality: 60 }).toBuffer();
-    const other = await jpeg(3200, 2000);
-    const { fetchFn } = fakeOpenverse(
-      {
-        "red thing": [
-          [
-            photo({ id: "orig", url: "https://img.example/orig.jpg" }),
-            photo({ id: "copy", url: "https://img.example/copy.jpg" }),
-            photo({ id: "other", url: "https://img.example/other.jpg" }),
-          ],
-        ],
-      },
-      { "https://img.example/orig.jpg": original, "https://img.example/copy.jpg": resized, "https://img.example/other.jpg": other },
-    );
+    const first = await jpeg(256, 160);
+    const resized = await sharp(first).resize(200, 125).jpeg({ quality: 60 }).toBuffer();
+    const { fetchFn } = fakeWeb({
+      openverse: { giraffe: [[commonsPhoto(1), commonsPhoto(2), commonsPhoto(3)]] },
+      commons: { 1: { width: 4000, height: 2500 }, 2: { width: 3200, height: 2000 }, 3: { width: 3200, height: 2000 } },
+      files: { [thumb(1)]: first, [thumb(2)]: resized, [thumb(3)]: await jpeg() },
+    });
     const lines: string[] = [];
     const opts = options(fetchFn, { perAnswer: 3, log: (line) => lines.push(line) });
     const { saved, skipped } = await findCandidates(opts);
-    expect(saved.map((c) => c.openverseId)).toEqual(["orig", "other"]);
+    expect(saved.map((c) => c.sourceId)).toEqual(["ov-1", "ov-3"]);
     expect(skipped).toBe(1);
-    expect(lines.some((l) => /the same photo as pz-[0-9a-f]{8}\.jpg/u.test(l))).toBe(true);
-    expect(readdirSync(opts.outDir).filter((f) => f.endsWith(".jpg"))).toHaveLength(2);
+    expect(lines.some((l) => /the same photo as pz-[0-9a-f]{8}/u.test(l))).toBe(true);
   });
 
   it("keeps a different crop of the same photo", async () => {
-    const original = await jpeg(4000, 2500);
-    const crop = await sharp(original).extract({ left: 0, top: 0, width: 3200, height: 2000 }).resize(3200, 2000).jpeg().toBuffer();
-    const { fetchFn } = fakeOpenverse(
-      { "red thing": [[photo({ id: "orig", url: "https://img.example/orig.jpg" }), photo({ id: "crop", url: "https://img.example/crop.jpg" })]] },
-      { "https://img.example/orig.jpg": original, "https://img.example/crop.jpg": crop },
-    );
-    expect((await findCandidates(options(fetchFn))).saved.map((c) => c.openverseId)).toEqual(["orig", "crop"]);
+    const first = await jpeg(256, 160);
+    const crop = await sharp(first).extract({ left: 0, top: 0, width: 200, height: 125 }).resize(256, 160).jpeg().toBuffer();
+    const { fetchFn } = fakeWeb({
+      openverse: { giraffe: [[commonsPhoto(1), commonsPhoto(2)]] },
+      commons: { 1: { width: 4000, height: 2500 }, 2: { width: 4000, height: 2500 } },
+      files: { [thumb(1)]: first, [thumb(2)]: crop },
+    });
+    expect((await findCandidates(options(fetchFn))).saved.map((c) => c.sourceId)).toEqual(["ov-1", "ov-2"]);
   });
 
-  it("also skips copies of photos saved by an older run without fingerprints", async () => {
-    const original = await jpeg(3200, 2000);
-    const first = fakeOpenverse({ "red thing": [[photo({ id: "orig", url: "https://img.example/orig.jpg" })]] }, { "https://img.example/orig.jpg": original });
-    const opts = options(first.fetchFn, { perAnswer: 1 });
-    await findCandidates(opts);
-    // Pretend an older version saved it: drop the fingerprint from the list.
-    const file = join(opts.outDir, "candidates.json");
-    const list = JSON.parse(readFileSync(file, "utf8"));
-    delete list[0].fingerprint;
-    writeFileSync(file, JSON.stringify(list));
-    const again = fakeOpenverse(
-      { "red thing": [[photo({ id: "reupload", url: "https://img.example/reupload.jpg" })]] },
-      { "https://img.example/reupload.jpg": await sharp(original).jpeg({ quality: 70 }).toBuffer() },
-    );
-    const { saved } = await findCandidates({ ...opts, fetch: again.fetchFn });
+  it("also skips copies of photos an older version saved as full-size files, without fingerprints", async () => {
+    const opts = options(async () => new Response("", { status: 404 }));
+    mkdirSync(opts.outDir, { recursive: true });
+    const old = await jpeg(400, 250);
+    writeFileSync(join(opts.outDir, "pz-0000aaaa.jpg"), old);
+    const credit = { source: "Jane Doe, via Wikimedia Commons", license: "CC BY-SA 4.0, cropped", url: "https://commons.wikimedia.org/w/index.php?curid=9" };
+    writeFileSync(join(opts.outDir, "candidates.json"), JSON.stringify([{ id: "pz-0000aaaa", file: "pz-0000aaaa.jpg", answer: "giraffe", width: 4000, height: 2500, credit, openverseId: "ov-9", title: "" }]));
+    const { fetchFn } = fakeWeb({
+      openverse: { giraffe: [[commonsPhoto(9), commonsPhoto(1)]] }, // ov-9 is the old one: not even looked up
+      commons: { 1: { width: 4000, height: 2500 } },
+      files: { [thumb(1)]: await sharp(old).resize(128, 80).jpeg({ quality: 70 }).toBuffer() }, // a re-upload of it
+    });
+    const { saved } = await findCandidates({ ...opts, http: createHttp({ fetch: fetchFn, sleep: async () => {}, log: () => {} }) });
     expect(saved).toEqual([]);
     expect(readCandidates(opts.outDir)[0]!.fingerprint).toMatch(/^[0-9a-f]{16}$/u);
   });
 
-  it("keeps the credits list valid JSON after every photo", async () => {
-    const big = await jpeg(3200, 2000);
-    const { fetchFn } = fakeOpenverse({ "red thing": [[photo({ id: "a", url: "https://img.example/a.jpg" })]] }, { "https://img.example/a.jpg": big });
+  it("copies a photo another theme already saved instead of downloading it again", async () => {
+    const opts = options(async () => new Response("", { status: 404 }), {}, "tall-animals");
+    const otherTheme = join(opts.outDir, "..", "giraffes");
+    mkdirSync(otherTheme, { recursive: true });
+    const saved = await jpeg();
+    writeFileSync(join(otherTheme, "pz-0000bbbb.preview.jpg"), saved);
+    writeFileSync(join(otherTheme, "candidates.json"), JSON.stringify([{ id: "pz-0000bbbb", file: "pz-0000bbbb.jpg", preview: "pz-0000bbbb.preview.jpg", answer: "giraffe", width: 4000, height: 3000, credit: { source: "x", license: "CC0 1.0" }, title: "", source: "openverse", sourceId: "ov-1" }]));
+    const { fetchFn, calls } = fakeWeb({ openverse: { giraffe: [[commonsPhoto(1)]] }, commons: { 1: { width: 4000, height: 3000 } } });
+    const result = await findCandidates({ ...opts, http: createHttp({ fetch: fetchFn, sleep: async () => {}, log: () => {} }) });
+    expect(result.saved).toHaveLength(1);
+    expect(calls.some((url) => url.startsWith("https://thumb.wikimedia.org/"))).toBe(false);
+    expect(readFileSync(join(opts.outDir, result.saved[0]!.preview!))).toEqual(saved);
+  });
+
+  it("reports photos it couldn't fetch because of rate limits, and a rerun picks them up", async () => {
+    const files: Web["files"] = { [thumb(1)]: 429 };
+    const { fetchFn } = fakeWeb({ openverse: { giraffe: [[commonsPhoto(1)]] }, commons: { 1: { width: 4000, height: 3000 } }, files });
+    const opts = options(fetchFn);
+    const first = await findCandidates(opts);
+    expect(first).toMatchObject({ saved: [], failed: 1 });
+    files[thumb(1)] = await jpeg();
+    expect((await findCandidates(opts)).saved.map((c) => c.sourceId)).toEqual(["ov-1"]);
+  });
+
+  it("keeps the details list valid JSON after every photo", async () => {
+    const { fetchFn } = fakeWeb({ openverse: { giraffe: [[commonsPhoto(1)]] }, commons: { 1: { width: 4000, height: 3000 } }, files: { [thumb(1)]: await jpeg() } });
     const opts = options(fetchFn);
     await findCandidates(opts);
     expect(() => JSON.parse(readFileSync(join(opts.outDir, "candidates.json"), "utf8"))).not.toThrow();
+  });
+
+  describe("with --source nasa", () => {
+    const base = (id: string) => `https://images-assets.nasa.gov/image/${id}`;
+    const nasaItem = (id: string, data: Record<string, unknown> = {}): NasaItem => ({
+      href: `${base(id)}/collection.json`,
+      data: [{ nasa_id: id, title: "Golden Gate Bridge seen from orbit", media_type: "image", center: "JSC", keywords: ["Golden Gate Bridge"], ...data }],
+      links: [
+        { href: `${base(id)}/${id}~medium.jpg`, rel: "alternate", width: 1280, height: 853 },
+        { href: `${base(id)}/${id}~orig.jpg`, rel: "canonical", width: 5504, height: 3670 },
+      ],
+    });
+
+    it("saves previews of NASA photos with NASA's credit, after checking each one's copyright, and never the original", async () => {
+      const { fetchFn, calls } = fakeWeb({
+        nasa: { "Golden Gate Bridge": [[nasaItem("iss-1"), nasaItem("esa-1"), nasaItem("logo-1", { title: "Expedition insignia" })], [nasaItem("iss-2", { photographer: "NASA/Jane Doe" })]] },
+        nasaMeta: {
+          [`${base("iss-1")}/metadata.json`]: { "EXIF:Copyright": "NASA" },
+          [`${base("esa-1")}/metadata.json`]: { "XMP:Rights": "© ESA" },
+          [`${base("iss-2")}/metadata.json`]: {},
+        },
+        files: { [`${base("iss-1")}/iss-1~medium.jpg`]: await jpeg(), [`${base("iss-2")}/iss-2~medium.jpg`]: await jpeg() },
+      });
+      const opts = options(fetchFn, { answers: ["Golden Gate Bridge"], source: "nasa" });
+      const { saved, skipped } = await findCandidates(opts);
+      expect(saved.map((c) => c.sourceId)).toEqual(["iss-1", "iss-2"]);
+      expect(skipped).toBe(2); // the ESA one and the insignia
+      expect(saved[0]).toMatchObject({ source: "nasa", width: 5504, height: 3670, originalUrl: `${base("iss-1")}/iss-1~orig.jpg`, credit: { source: "NASA Johnson Space Center", license: "Public domain (NASA), cropped" } });
+      expect(saved[0]!.openverseId).toBeUndefined();
+      expect(saved[1]!.credit.source).toBe("NASA/Jane Doe");
+      expect(calls.some((url) => url.endsWith("~orig.jpg"))).toBe(false);
+      expect(calls.some((url) => url.includes("logo-1"))).toBe(false); // ruled out from the search result alone
+    });
   });
 });
