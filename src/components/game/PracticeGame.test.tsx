@@ -293,61 +293,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-describe("PracticeGame loads each photo before Start round (#279)", () => {
-  const start = () => screen.getByRole("button", { name: "Start round" });
-
-  it("a press of Start round before the photo is in waits for it, so the server's clock can't start first; the photo isn't shown early", async () => {
-    const slow = deferredPhoto();
-    fakeCanvas({ "/puzzles/p1.jpg": slow.photo });
-    const { user, server } = await setup();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Loading the photo…"));
-    await user.click(start());
-    expect(server.act).not.toHaveBeenCalled();
-    expect(start()).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("status")).toHaveTextContent("Loading the photo… The round starts as soon as it's in.");
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
-
-    await reactAct(async () => slow.load());
-    expect(await hiddenPhoto()).toBeInTheDocument();
-    expect(server.act).toHaveBeenCalledOnce();
-    expect(server.act).toHaveBeenCalledWith(expect.any(String), { type: "start" }, expect.any(Number));
-  });
-
-  it("starts at once once the photo is in, which isn't shown before", async () => {
-    const { user, server } = await setup();
-    await waitFor(() => expect(start()).toHaveAttribute("aria-disabled", "false"));
-    expect(screen.queryByRole("img")).not.toBeInTheDocument();
-    await user.click(start());
-    expect(await hiddenPhoto()).toBeInTheDocument();
-    expect(server.act).toHaveBeenCalledOnce();
-  });
-
-  it("says when the photo didn't load, and Try again loads it", async () => {
-    fakeCanvas({ "/puzzles/p1.jpg": "fail" });
-    const { user } = await setup();
-    expect(await screen.findByText("The photo didn't load. Check your connection and try again.")).toBeInTheDocument();
-    expect(start()).toHaveAttribute("aria-disabled", "true");
-
-    fakeCanvas({ "/puzzles/p1.jpg": testPhoto() });
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(start()).toHaveAttribute("aria-disabled", "false"));
-  });
-
-  it("loads the next round's photo on its ready screen", async () => {
-    const second = deferredPhoto();
-    fakeCanvas({ "/puzzles/p1.jpg": testPhoto(), "/puzzles/p2.jpg": second.photo });
-    const { user, input, startRound } = await setup();
-    await startRound();
-    await user.type(input(), "golden gate{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Next image" }));
-    expect(await screen.findByText("Image 2 of 2")).toBeInTheDocument();
-    await user.click(start());
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument(); // waiting for photo 2
-    await reactAct(async () => second.load());
-    expect(await screen.findByRole("textbox", { name: "What is it?" })).toBeInTheDocument();
-  });
-});
-
 describe("PracticeGame rules on the first round's ready screen (#282)", () => {
   it("lists How to play from the game's scoring before image 1, and not again before image 2", async () => {
     const { user, input, startRound } = await setup();
@@ -568,5 +513,60 @@ describe("PracticeGame guessing", () => {
     await user.click(screen.getByRole("button", { name: "Play again" }));
     expect(await screen.findByText("Image 1 of 2")).toBeInTheDocument();
     expect(server.start).toHaveBeenCalledTimes(2); // a new server game
+  });
+});
+
+describe("PracticeGame loads each photo before Start round (#279)", () => {
+  const start = () => screen.getByRole("button", { name: "Start round" });
+
+  it("a press of Start round before the photo is in waits for it, so the server's clock can't start first; the photo isn't shown early", async () => {
+    const slow = deferredPhoto();
+    fakeCanvas({ "/puzzles/p1.jpg": slow.photo });
+    const { user, server } = await setup();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Loading the photo…"));
+    await user.click(start());
+    expect(server.act).not.toHaveBeenCalled();
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the photo… The round starts as soon as it's in.");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    await reactAct(async () => slow.load());
+    expect(await hiddenPhoto()).toBeInTheDocument();
+    expect(server.act).toHaveBeenCalledOnce();
+    expect(server.act).toHaveBeenCalledWith(expect.any(String), { type: "start" }, expect.any(Number));
+  });
+
+  it("starts at once once the photo is in, which isn't shown before", async () => {
+    const { user, server } = await setup();
+    await waitFor(() => expect(start()).toHaveAttribute("aria-disabled", "false"));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    await user.click(start());
+    expect(await hiddenPhoto()).toBeInTheDocument();
+    expect(server.act).toHaveBeenCalledOnce();
+  });
+
+  it("says when the photo didn't load, and Try again loads it", async () => {
+    fakeCanvas({ "/puzzles/p1.jpg": "fail" });
+    const { user } = await setup();
+    expect(await screen.findByText("The photo didn't load. Check your connection and try again.")).toBeInTheDocument();
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+
+    fakeCanvas({ "/puzzles/p1.jpg": testPhoto() });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(start()).toHaveAttribute("aria-disabled", "false"));
+  });
+
+  it("loads the next round's photo on its ready screen", async () => {
+    const second = deferredPhoto();
+    fakeCanvas({ "/puzzles/p1.jpg": testPhoto(), "/puzzles/p2.jpg": second.photo });
+    const { user, input, startRound } = await setup();
+    await startRound();
+    await user.type(input(), "golden gate{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Next image" }));
+    expect(await screen.findByText("Image 2 of 2")).toBeInTheDocument();
+    await user.click(start());
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument(); // waiting for photo 2
+    await reactAct(async () => second.load());
+    expect(await screen.findByRole("textbox", { name: "What is it?" })).toBeInTheDocument();
   });
 });
