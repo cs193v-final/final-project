@@ -1,8 +1,8 @@
 # Final Project
 
-CS193V final project: **Zoom Out**, a daily image-guessing game.
+CS193V final project: **Squint**, a daily image-guessing game.
 
-**Live site:** https://final-project-theta-hazel.vercel.app (a three-image practice prototype; open **Start practice**). Setup steps are under [Running your own copy](#running-your-own-copy).
+**Live site:** https://final-project-theta-hazel.vercel.app. Setup steps are under [Running your own copy](#running-your-own-copy).
 
 **New to the project?** Read [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for what we're building, who owns what, and how the pieces fit together. Coding agents: see [AGENTS.md](AGENTS.md).
 
@@ -24,18 +24,41 @@ Steps for local development:
 1. `cp .env.example .env.local`
 2. Get the **dev** connection strings: from Jacky (sent privately, never in chat/issues/commits), or from the `final-project-dev` project in the Neon console ("Connect" → "Copy .env") if you have access.
 3. Paste them into `.env.local`. `DATABASE_URL` is the pooled URL (host contains `-pooler`), `DATABASE_URL_UNPOOLED` is the direct one, matching Neon's names.
+4. Fill in the rest of `.env.local` (every variable in `.env.example`):
+
+| Variable | Needed for local dev? | What it is |
+|---|---|---|
+| `DATABASE_URL` | yes | Pooled dev database URL: the app's queries |
+| `DATABASE_URL_UNPOOLED` | yes | Direct dev database URL: migrations and the `db:*` scripts |
+| `DATA_ENCRYPTION_KEY` | yes | Encrypts usernames and game states (#84). Make your own: `openssl rand -base64 32`, and keep a copy |
+| `TEST_USER_PASSWORD` | only for `db:test-user` | The password for your test user (below). Never a real password |
+| `RATE_LIMIT_HMAC_KEY` | no | Hashes IP addresses for rate limits (#85). Unset, each server process makes a random one. Required in preview and production |
+| `CRON_SECRET` | no | Bearer token for the daily expired-row sweep, `GET /api/cron/sweep` (#154). Unset, the route refuses every request. Set it only to call the route by hand |
+
+Preview and production have their own values of every variable, set only in Vercel.
 
 If a tool only reads `.env` (Prisma CLI, drizzle-kit, plain `dotenv`), point it at `.env.local` instead of creating a `.env`. Either way, git and `vercel deploy` both ignore `.env*` files.
 
 Preview and production credentials are **never** stored in files. Jacky (the deploy owner) sets them in Vercel with `vercel env add <NAME> <preview|production> --sensitive`.
 
-Schema and migrations (#47): the schema is `src/db/schema.ts` and the SQL migrations are in `drizzle/`. After changing the schema, run `npm run db:generate` and commit the new migration. `npm run db:migrate` applies migrations to the database in `DATABASE_URL_UNPOOLED` (your dev database from `.env.local` by default). Jacky applies them to preview and production; who runs what, and when, is in [TECHNICAL.md → Database](TECHNICAL.md#database-47).
+Schema and migrations (#47): the schema is `src/db/schema.ts` and the SQL migrations are in `drizzle/`. After changing the schema, run `npm run db:generate` and commit the new migration. `npm run db:migrate` applies migrations to the database in `DATABASE_URL_UNPOOLED` (your dev database from `.env.local` by default). Run it again whenever a pull brings a new file in `drizzle/`. Jacky applies them to preview and production; who runs what, and when, is in [TECHNICAL.md → Database](TECHNICAL.md#database-47).
 
 Puzzle content (#52): `npm run db:seed -- --dry-run` checks content files, and `npm run db:seed` loads the practice pack plus the private content in the git-ignored `content/` folder into your dev database. Get the private content with `gh repo clone cs193v-final/final-project-content content` (#196). Never commit daily, Stanford or lobby content. Details: [TECHNICAL.md → Content and the seed script](TECHNICAL.md#content-and-the-seed-script-52).
 
 Daily schedule check (#223): `npm run db:daily-check` (read-only) checks that every day from today (Pacific) through today + 14 days has a daily pack with puzzles; `npm run db:daily-check -- --through 2026-12-10` picks the last day. It prints only dates and counts, so the output is safe to paste in a public comment. Exit code 0 means every day is covered, 1 means gaps, 2 means it couldn't check.
 
+Per-pack scoring (#64): `npm run db:scoring -- show <pack-id>`, `set <pack-id> <json or file>` and `clear <pack-id>` change one pack's scoring without a redeploy. Details: [TECHNICAL.md → Database](TECHNICAL.md#database-47).
+
 Stanford mode (#65) plays the one pack of kind `"stanford"`. Put it in a content file in `content/` (e.g. `content/stanford.json`, with its photos next to it and a `credit` on every puzzle), check it with `npm run db:seed -- --dry-run content/stanford.json`, then load it with `npm run db:seed -- content/stanford.json`. Until it's loaded, `/stanford` says the mode is coming soon. A seed may bring only one Stanford pack; to replace it with a new pack id, seed the new one and Stanford mode plays the newest.
+
+**Making content: the image picker and Beat the AI (#56, #179, #180).** Only needed if you add puzzles. Everything these scripts write stays in the git-ignored `content/` folder (or outside the repo); each script's header comment has every option.
+1. `npm run clip:install` once: installs CLIP into `tools/clip/` (about 735 MB), separately from the app. Its first run downloads the model (about 610 MB) into `tools/clip/.cache/`.
+2. `npm run images:find -- --theme <theme> --answers "<answer>,<answer>"` downloads openly licensed candidate photos and their credits into `content/candidates/<theme>/`.
+3. `npm run images:review`, then open http://127.0.0.1:4180: pick each photo's effect and focus point, approve or reject it, and **Export pack** to `content/<theme>.json`.
+4. `npm run db:seed -- --dry-run`, then `npm run db:seed`, as above.
+5. `npm run db:solve-ai -- --dry-run`, then `npm run db:solve-ai`: CLIP plays every puzzle and stores the time it solved it in (`aiSolvedSeconds`, for Beat the AI). Without `--show-guesses` it prints only ids and times; with it, the output names answers, so don't paste it anywhere public.
+
+`npm run images:clip -- <photo> --answer "<answer>"` shows what CLIP makes of a single photo, and `npm run images:preview` cuts a photo into the older zoom levels (#57).
 
 **Your test user (#53).** Accounts are username and password; there's no email and no password reset. To create your own test user in the dev database, put `TEST_USER_PASSWORD=<a password you don't use anywhere else>` in `.env.local`, then run `npm run db:test-user -- <username>` and log in at `/login`. An existing username is left unchanged. Usernames are stored encrypted (#84), so `.env.local` also needs `DATA_ENCRYPTION_KEY`: make your own dev key with `openssl rand -base64 32` and keep a copy somewhere safe. (Run `npm run db:migrate` first. The encryption migration refuses to run while `users` has rows: delete your old test users, then recreate them with this command.)
 
@@ -61,6 +84,8 @@ A database on localhost is reached with node-postgres and no TLS; anything else 
 
 ### 4. Deploying
 Deploys go through Jacky's Vercel account (free-tier limitation). See `INSTRUCTIONS.md`.
+
+After a deploy, `BASE_URL=<url> npm run test:smoke` checks the deployed site on a desktop and a phone (#223). It's read-only unless `SMOKE_WRITE=1`. A preview behind Vercel Deployment Protection also needs `VERCEL_AUTOMATION_BYPASS_SECRET` on the command line. Don't export it, and never paste the output of a run that used it (see `playwright.smoke.config.ts`).
 
 ## Setup after cloning
 
