@@ -94,7 +94,33 @@ test("Skip to content comes first, shows when focused, and jumps past the header
   await expect(skipLink(page)).not.toBeInViewport();
 });
 
+/**
+ * Waits until no request has been in flight for `quietMs` (#170). Unlike
+ * `waitForLoadState("networkidle")`, this also works after client-side
+ * navigations (Back, Forward, `?game=`), which stay in one document: Playwright
+ * reports networkidle once per document (review of #323). Gives up after
+ * `timeoutMs`, so a long-lived request can't hang the test.
+ */
+function trackRequests(page: Page) {
+  let inFlight = 0;
+  let lastChange = Date.now();
+  const change = (delta: number) => {
+    inFlight += delta;
+    lastChange = Date.now();
+  };
+  page.on("request", () => change(1));
+  page.on("requestfinished", () => change(-1));
+  page.on("requestfailed", () => change(-1));
+  return async function settled({ quietMs = 300, timeoutMs = 5_000 } = {}) {
+    const giveUpAt = Date.now() + timeoutMs;
+    while (!(inFlight <= 0 && Date.now() - lastChange >= quietMs) && Date.now() < giveUpAt) {
+      await page.waitForTimeout(50);
+    }
+  };
+}
+
 test("the browser's Back and Forward buttons move between home and the game", async ({ page }) => {
+  const settled = trackRequests(page);
   await page.goto("/");
   await picker(page).getByRole("link", { name: "Start practice" }).click();
   await expect(page).toHaveURL(PLAY_URL);
@@ -104,11 +130,11 @@ test("the browser's Back and Forward buttons move between home and the game", as
   // link prefetches still in flight, can leave Next's router on home after
   // Forward (the game stays hidden in its preserved, inactive route). No
   // person presses them that fast; the test isn't about that race.
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(picker(page)).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await settled();
   await page.goForward();
   await expect(page).toHaveURL(PLAY_URL);
   await waitForGame(page);
