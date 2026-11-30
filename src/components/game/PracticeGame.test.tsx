@@ -137,6 +137,63 @@ describe("PracticeGame start and resume (#54)", () => {
     expect(window.location.pathname + window.location.search).toBe("/");
   });
 
+  describe("a start that finishes while the player is leaving for another page (#316)", () => {
+    /** /play with a start held open, and two links: one to another page, one to /play itself. Like Next's Link, they don't navigate here. */
+    function slowStart() {
+      const server = backend();
+      const realStart = server.start.getMockImplementation()!;
+      const gate = deferred<void>();
+      server.start.mockImplementationOnce(async () => {
+        await gate.promise;
+        return realStart();
+      });
+      window.history.replaceState(null, "", "/play");
+      render(
+        <>
+          <a href="/leaderboard" onClick={(e) => e.preventDefault()}>
+            Leaderboard
+          </a>
+          <a href="/play" onClick={(e) => e.preventDefault()}>
+            Practice
+          </a>
+          <PracticeGame initial={null} start={server.start} act={server.act} get={server.get} />
+        </>,
+      );
+      const finish = async () => {
+        gate.resolve();
+        await waitFor(() => expect(server.received).toHaveLength(1));
+        await screen.findByText("Image 1 of 2");
+      };
+      return { finish };
+    }
+    const url = () => window.location.pathname + window.location.search;
+
+    it("doesn't put the game in the URL once a link to another page was clicked, so the navigation isn't replaced", async () => {
+      const { finish } = slowStart();
+      await userEvent.click(screen.getByRole("link", { name: "Leaderboard" }));
+      await finish();
+      expect(url()).toBe("/play");
+    });
+
+    it("doesn't either after Back or Forward", async () => {
+      const { finish } = slowStart();
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await finish();
+      expect(url()).toBe("/play");
+    });
+
+    it("still does for a link opened in a new tab (ctrl-click), or one to this same page", async () => {
+      const { finish } = slowStart();
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}");
+      await user.click(screen.getByRole("link", { name: "Leaderboard" }));
+      await user.keyboard("{/Control}");
+      await user.click(screen.getByRole("link", { name: "Practice" }));
+      await finish();
+      expect(url()).toMatch(/^\/play\?game=/);
+    });
+  });
+
   it("resumes a game loaded on the server, with its clock, wrong guesses and score", async () => {
     const server = backend();
     const started = await server.start();

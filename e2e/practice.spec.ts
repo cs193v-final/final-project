@@ -266,6 +266,34 @@ test("leaving /play while the game is still starting stays on the start screen",
 const IMAGE_URL = /\/img\/[0-9a-f]{32}\.webp/gu;
 const distinctImageUrls = (text: string) => new Set(text.match(IMAGE_URL) ?? []);
 
+test("a start that finishes while the next page is still loading doesn't pull the player back to /play (#316)", async ({ page }) => {
+  // The start answers quickly, but the leaderboard takes a while to load, so
+  // the start's result arrives while the navigation is still in progress.
+  let startAnswered!: () => void;
+  const answered = new Promise<void>((resolve) => (startAnswered = resolve));
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path === "/play" && (await request.headerValue("next-action"))) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const response = await route.fetch();
+      await route.fulfill({ response, body: await response.text() }).catch(() => {});
+      startAnswered();
+      return;
+    }
+    if (request.method() === "GET" && path === "/leaderboard") await answered.then(() => new Promise((r) => setTimeout(r, 300)));
+    await route.fallback();
+  });
+
+  await page.goto("/play");
+  await expect(page.getByText("Starting a new game…")).toBeVisible();
+  await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Leaderboard" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Leaderboard" })).toBeVisible({ timeout: 10_000 });
+  // Give the page a couple of frames to (wrongly) act on the start's result.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(new URL(page.url()).pathname).toBe("/leaderboard");
+});
+
 test("the browser gets no photo before Start round, then only the full photo (#255, #57)", async ({ page }) => {
   // Keep every Server Action response, as watchServerActions does.
   const responses: string[] = [];
