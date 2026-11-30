@@ -15,7 +15,7 @@ import sample from "@/puzzles/sample.json" with { type: "json" };
 // Needs DATABASE_URL pointing at a migrated database with the practice pack
 // seeded (README → Testing). CI runs a Postgres service container for this.
 // Answers come from the puzzle data. Points depend on real time, so they're
-// read from the screen ("+N points for this image") and added up.
+// read from the screen ("+N points in 4.2 s" in the round result) and added up.
 //
 // The daily challenge isn't playable on main yet (#58 part 2); add it here
 // once /daily exists.
@@ -36,9 +36,9 @@ const status = (page: Page) => page.getByRole("main").getByRole("status");
 const score = (page: Page) => page.getByText(/^Score \d+$/);
 const startRound = (page: Page) => page.getByRole("button", { name: "Start round" }).click();
 
-/** The points the round just over earned, from "+6,212 points for this image". */
+/** The points the round just over earned, from the round result's "+6,212 points in 4.2 s". */
 async function roundPoints(page: Page): Promise<number> {
-  const text = (await page.getByText(/points? for this image$/).textContent()) ?? "";
+  const text = (await page.getByRole("region", { name: "Round result" }).getByText(/^\+[\d,]+ points?/).textContent()) ?? "";
   return Number(/\+([\d,]+)/.exec(text)![1]!.replaceAll(",", ""));
 }
 
@@ -179,12 +179,12 @@ test("a test user signs up, plays the server game to the end and again, and logs
 
   // Image 1: no photo before Start round; then a wrong guess, then the right answer.
   const first = puzzleAt(0);
-  await expect(page.getByRole("img", { name: /^Mystery image/ })).toHaveCount(0);
+  await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
   await expectAiTarget(page, first);
   await startRound(page);
   await expectAiTarget(page, first);
   await guess(page, "definitely not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “definitely not the answer” (1 wrong guess)");
   await actions.expectNoAnswer(first); // start, Start round, wrong guess
   await guess(page, first.answer);
   await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
@@ -252,7 +252,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   // Make some progress in the new game, then refresh: it resumes, still logged in.
   await startRound(page);
   await guess(page, "still not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “still not the answer” (1 wrong guess)");
   await actions.expectNoAnswer(first);
   await actions.stop();
   const gameUrl = page.url();
@@ -261,7 +261,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(guessBox(page)).toBeVisible(); // the round's clock is still running
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
 
   // Log out from the header: it shows Log in, and the game is no longer this browser's.
   await site(page).getByRole("button", { name: "Log out" }).click();
@@ -285,7 +285,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await page.goto(gameUrl);
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
   await guess(page, first.answer);
   await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
 });

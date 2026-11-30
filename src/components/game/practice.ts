@@ -3,53 +3,7 @@
 // back. Nothing here checks guesses or scores; it only decides what to tell
 // the player. Type-only imports from src/game, so no game logic or puzzle data
 // ends up in the browser bundle.
-import type { GameAction, GameView, Puzzle } from "@/game/types";
-
-/** What the guess panel tells the player about their last action. */
-export type Feedback =
-  | { kind: "none" }
-  | { kind: "empty" } // submitted a blank guess
-  /** `guess` is the normalized guess; `wrongGuesses` is the round's count so far. */
-  | { kind: "incorrect"; guess: string; wrongGuesses: number }
-  /**
-   * `answer` is the canonical answer; `matched` is what the server says
-   * matched. The server never sends accepted alternates, so since #54
-   * `matched` is the canonical answer too.
-   */
-  | { kind: "correct"; answer: string; matched: string }
-  | { kind: "timedOut"; answer: string }; // the canonical answer, revealed when the time ran out (#255)
-
-export const NO_FEEDBACK: Feedback = { kind: "none" };
-
-/**
- * The feedback to show after the server answered `action` with `view`.
- * `action` is null when the view was loaded rather than acted on (start,
- * resume after a refresh), so the feedback is rebuilt from the view alone.
- */
-export function feedbackFor(action: GameAction | null, view: GameView, previous: Feedback): Feedback {
-  const round = view.round;
-  if (round === null) return NO_FEEDBACK;
-  if (round.state === "correct") {
-    const answer = round.answer ?? "";
-    const matched = view.lastOutcome?.kind === "correct" ? view.lastOutcome.matched : answer;
-    return { kind: "correct", answer, matched };
-  }
-  if (round.state === "timedOut") return { kind: "timedOut", answer: round.answer ?? "" };
-
-  // Ready or still playing.
-  const wrong: Feedback | null =
-    view.lastOutcome?.kind === "incorrect"
-      ? { kind: "incorrect", guess: view.lastOutcome.normalizedGuess, wrongGuesses: round.wrongGuesses }
-      : null;
-  if (action === null) return wrong ?? NO_FEEDBACK;
-  switch (action.type) {
-    case "guess":
-      return wrong ?? previous;
-    case "next":
-    case "start":
-      return NO_FEEDBACK;
-  }
-}
+import type { GameView, Puzzle } from "@/game/types";
 
 /** Answers seen so far, by 1-based round position. The view only has the current round's. */
 export type KnownAnswers = Readonly<Record<number, string>>;

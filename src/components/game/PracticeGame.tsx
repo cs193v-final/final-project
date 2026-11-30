@@ -1,19 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { correctStreak } from "@/game/feedback";
 import type { GameError, GameResult } from "@/game/game-result";
-import type { GameAction, GameView, Puzzle } from "@/game/types";
-import { AiBadge } from "./AiBadge";
-import { Confetti } from "./Confetti";
+import type { GameAction, GameView } from "@/game/types";
 import { FinalScore } from "./FinalScore";
-import { GuessPanel } from "./GuessPanel";
-import { ImageViewer } from "./ImageViewer";
-import { CAPS } from "./monitor";
-import { POP, POP_TIMING, useAnimateOn, usePrefersReducedMotion } from "./motion";
-import { feedbackFor, finalScoreLabels, learnAnswer, NO_FEEDBACK, type Feedback, type KnownAnswers } from "./practice";
-import { RoundValue, ScoreHeader } from "./LiveScore";
-import { buzz, sounds, unlockAudio } from "./sound";
+import { ScoreHeader } from "./LiveScore";
+import { finalScoreLabels, learnAnswer, type KnownAnswers } from "./practice";
+import { unlockAudio } from "./sound";
 import { SoundToggle } from "./SoundToggle";
+import { TimedRound } from "./TimedRound";
 import { Button, ButtonLink } from "../ui/controls";
 
 export type PracticeGameProps = {
@@ -52,16 +48,15 @@ const PROBLEMS: Record<GameError, string> = {
 };
 
 /**
- * The practice game: timed rounds (#255) with Start round, guessing (#14),
- * the live and final score (#16), and answer feedback (#48). The game runs on
- * the server (#54): every move is a Server Action that returns a `GameView`,
- * and this component only renders that view. It never sees answers before a
- * round ends, and it doesn't score anything: the live score is `scoreAt` of
- * the server's elapsed time, counted on with this browser's clock, and when
- * that reaches the limit it asks the server (`get`), which ends the round.
- *
- * A plain stand-in for the round screen (#256) and the effects (#257): the
- * photo is shown clear, with no effect.
+ * The practice game, and the daily (#58) and Stanford mode (#65) through
+ * `DailyPlay` and `StanfordGame`: timed rounds (#255) on the round screen
+ * (`TimedRound`, #256) with each puzzle's effect (#257), then the final score
+ * (`FinalScore`). The game runs on the server (#54): every move is a
+ * Server Action that returns a `GameView`, and this component only renders
+ * that view. It never sees answers before a round ends, and it doesn't score
+ * anything: the round screen shows `scoreAt` of the server's elapsed time,
+ * counted on with this browser's clock, and when that reaches the limit it
+ * asks the server (`get`), which ends the round.
  */
 export function PracticeGame({
   initial,
@@ -81,9 +76,6 @@ export function PracticeGame({
   // old revision and get a false conflict (#107).
   const latest = useRef<GameView | null>(initial?.ok ? initial.view : null);
   const [problem, setProblem] = useState<GameError | null>(initial && !initial.ok ? initial.error : null);
-  const [feedback, setFeedback] = useState<Feedback>(() =>
-    initial?.ok ? feedbackFor(null, initial.view, NO_FEEDBACK) : NO_FEEDBACK,
-  );
   const [answers, setAnswers] = useState<KnownAnswers>(() => (initial?.ok ? learnAnswer({}, initial.view) : {}));
   const startedOnMount = useRef(false);
   // One Server Action at a time. The ref ignores a second click in the same
@@ -94,15 +86,6 @@ export function PracticeGame({
   // starting). Results that arrive after that are ignored, so they can't
   // rewrite the URL of the page the player is on now.
   const mounted = useRef(false);
-  // True right after a guess made here solved the round, so the confetti and
-  // the pop (#48) are for the player's own solve. A solved round that was
-  // loaded (a refresh, or the reload after another tab changed the game)
-  // isn't celebrated again.
-  const [justSolved, setJustSolved] = useState(false);
-  // The browser's clock (ms) when the current view arrived: the round's time
-  // is its `elapsedSeconds` plus the time since then. `now` ticks while playing.
-  const [receivedAt, setReceivedAt] = useState(() => Date.now());
-  const [now, setNow] = useState(receivedAt);
 
   /**
    * Run one server round trip, unless one is already running. A Server Action
@@ -123,29 +106,15 @@ export function PracticeGame({
     }
   }
 
-  function show(result: GameResult, action: GameAction | null) {
+  // The round screen plays the sounds and haptics itself, on the changes it sees.
+  function show(result: GameResult) {
     if (!result.ok) {
       setProblem(result.error);
       return;
     }
     setProblem(null);
-    const solved = action?.type === "guess" && result.view.round?.state === "correct";
-    setJustSolved(solved);
-    // The player's own move gets a sound and a buzz (#183, as in the timed
-    // round); a view that was only loaded doesn't.
-    if (solved) {
-      sounds.correct();
-      buzz([15, 40, 25]);
-    } else if (action?.type === "guess" && result.view.lastOutcome?.kind === "incorrect") {
-      sounds.wrong();
-      buzz(50);
-    }
     latest.current = result.view;
-    const at = Date.now();
-    setReceivedAt(at);
-    setNow(at);
     setView(result.view);
-    setFeedback((previous) => feedbackFor(action, result.view, previous));
     setAnswers((known) => learnAnswer(known, result.view));
   }
 
@@ -158,17 +127,13 @@ export function PracticeGame({
         // Put the game in the URL, so a refresh resumes it (the page loads it with getGame).
         window.history.replaceState(null, "", gameHref(result.view.gameId));
       }
-      show(result, null);
+      show(result);
     });
   }
 
   function send(action: GameAction) {
     if (view === null || inFlight.current) return Promise.resolve();
-    if (action.type === "guess" && action.guess.trim() === "") {
-      // The server ignores blank guesses too; this just explains why.
-      setFeedback({ kind: "empty" });
-      return Promise.resolve();
-    }
+    // Blank guesses never get here: the round screen asks for a guess first.
     // Called from a click or a submit, which is what lets the browser play the result's sound.
     unlockAudio();
     return exclusive(async () => {
@@ -182,11 +147,11 @@ export function PracticeGame({
         // Show the game as it is now and let the player decide again.
         const fresh = await get(gameId);
         if (!mounted.current) return;
-        show(fresh, null);
+        show(fresh);
         if (fresh.ok) setProblem("conflict");
         return;
       }
-      show(result, action);
+      show(result);
     });
   }
 
@@ -197,24 +162,9 @@ export function PracticeGame({
       if (current === null) return;
       const result = await get(current.gameId);
       if (!mounted.current) return;
-      show(result, null);
+      show(result);
     });
   }
-
-  // While a round is played: tick the live score, and at the limit ask the server to end it.
-  const playingRound = view?.round?.state === "playing" ? view.round : null;
-  useEffect(() => {
-    if (playingRound === null) return;
-    const tick = setInterval(() => setNow(Date.now()), 100);
-    const left = (view!.scoring.limitSeconds - (playingRound.elapsedSeconds ?? 0)) * 1000;
-    const timeUp = setTimeout(() => void refresh(), Math.max(0, left) + 250);
-    return () => {
-      clearInterval(tick);
-      clearTimeout(timeUp);
-    };
-    // Once per view of a playing round: a new view (a guess) restarts both from its time.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playingRound]);
 
   // Set in its own effect, so React's development-mode mount → unmount →
   // mount leaves it true (and the one start below still counts).
@@ -234,12 +184,6 @@ export function PracticeGame({
     // Only on mount: later renders get new props when the server re-renders the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // The image a guess made here just solved, if any: it pops once (#48).
-  // Called before the early returns below so the hooks run in the same order
-  // every render.
-  const solvedRound = justSolved && view?.round && !view.finished ? view.round.position : null;
-  const imageBox = useAnimateOn<HTMLDivElement>(solvedRound, POP, POP_TIMING);
 
   // A lost game (#164) in a mode that can't start over gets that mode's message.
   const lost = problem === "unreadable" && lostGameMessage !== undefined;
@@ -311,15 +255,12 @@ export function PracticeGame({
   }
 
   // Once this round has ended, its result is the last one scored.
-  const roundResult = round.state === "correct" || round.state === "timedOut" ? view.results[round.position - 1] : undefined;
-  const elapsed = round.elapsedSeconds ?? 0;
-  const seconds =
-    round.state === "playing" ? Math.min(view.scoring.limitSeconds, elapsed + Math.max(0, now - receivedAt) / 1000) : elapsed;
-
-  const playing = round.state === "playing";
+  const over = round.state === "correct" || round.state === "timedOut";
+  const roundResult = over ? view.results[round.position - 1] : undefined;
+  const lastWrongGuess = view.lastOutcome?.kind === "incorrect" ? view.lastOutcome.normalizedGuess : undefined;
 
   return (
-    <div className="flex w-full flex-col items-center gap-5" aria-busy={pending}>
+    <div className="flex w-full flex-col items-center gap-3" aria-busy={pending}>
       <div className="flex w-full max-w-md items-center justify-between gap-2">
         <ScoreHeader
           index={round.position - 1}
@@ -327,150 +268,38 @@ export function PracticeGame({
           total={view.total}
           outcomes={view.results.map((r) => r.outcome)}
         />
-        <SoundToggle />
       </div>
 
-      <div className="flex w-full max-w-md flex-col items-center gap-3">
-        <div ref={imageBox} data-image-box className="relative flex w-full justify-center">
-          {round.imageSrc === undefined ? (
-            // No photo until the round starts: the server doesn't send it before then (#255).
-            <div
-              data-photo-placeholder
-              className="flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-zinc-200 text-sm text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
-            >
-              The photo appears when you start.
-            </div>
-          ) : (
-            // key: each image starts fresh. TODO(#256, #257): the round screen draws `round.effect` over it.
-            <ImageViewer
-              key={round.position}
-              puzzle={{ imageUrl: round.imageSrc, reveal: { focus: round.focus, zoomLevels: [1] } }}
-              revealLevel={0}
-              showFull
-              instruments={
-                playing ? (
-                  <RoundValue state={round.state} seconds={seconds} scoring={view.scoring} />
-                ) : (
-                  <EarnedGauge points={roundResult?.points ?? 0} />
-                )
-              }
-              overlay={
-                <>
-                  <WrongFlash key={round.position} wrongGuesses={round.wrongGuesses} playing={playing} />
-                  {solvedRound !== null && roundResult ? <PointsFloat points={roundResult.points} /> : null}
-                </>
-              }
-            />
-          )}
-          {/* Mounts fresh each time a guess here solves an image ("Next image" unmounts it), so it plays once per solve. */}
-          {solvedRound !== null && <Confetti />}
-        </div>
-        {round.state === "ready" ? <RoundValue state={round.state} seconds={seconds} scoring={view.scoring} /> : null}
-        {/* Beat the AI (#278): the AI's time as a target until the round is over. */}
-        {roundResult === undefined ? <AiBadge aiSolvedSeconds={round.aiSolvedSeconds} /> : null}
-      </div>
-
-      <GuessPanel
+      {/* key: each image gets a fresh round screen, so its clock, input and sounds start over. */}
+      <TimedRound
         key={round.position}
-        round={round}
-        feedback={feedback}
-        pending={pending}
+        phase={round.state}
+        imageSrc={round.imageSrc ?? null}
+        effect={round.effect}
+        focus={round.focus}
+        seed={round.seed}
+        elapsedSeconds={round.elapsedSeconds ?? 0}
+        scoring={view.scoring}
+        wrongGuesses={round.wrongGuesses}
+        lastWrongGuess={lastWrongGuess}
+        result={
+          over && roundResult && round.answer !== undefined
+            ? { answer: round.answer, points: roundResult.points, seconds: roundResult.seconds, credit: round.credit }
+            : undefined
+        }
+        // Beat the AI (#278): the AI's time as a target, then how the player did.
+        aiSolvedSeconds={round.aiSolvedSeconds}
         isLastRound={round.position === round.puzzleCount}
+        streak={correctStreak(view.results.slice(0, round.position - 1).map((r) => r.outcome))}
+        pending={pending}
+        // The first round's ready screen lists the rules (#282): a player can land here straight from a share link.
+        showRules={round.position === 1}
         onStart={() => void send({ type: "start" })}
         onGuess={(guess) => void send({ type: "guess", guess })}
         onNext={() => void send({ type: "next" })}
-        result={
-          roundResult === undefined ? null : (
-            <>
-              <RoundValue state={round.state} seconds={seconds} scoring={view.scoring} result={roundResult} />
-              <AiBadge aiSolvedSeconds={round.aiSolvedSeconds} result={roundResult} />
-              {round.credit ? <Credit credit={round.credit} /> : null}
-            </>
-          )
-        }
+        onTimeUp={() => void refresh()}
       />
       {alert}
     </div>
-  );
-}
-
-/**
- * The monitor's instrument once the round is over: what the image earned.
- * Decorative: the result card says it in words.
- */
-function EarnedGauge({ points }: { points: number }) {
-  return (
-    <div aria-hidden="true" className="flex flex-col items-start">
-      <span className={CAPS}>This image</span>
-      <span className="font-display text-4xl leading-tight tracking-[-0.05em] text-meadow tabular-nums sm:text-5xl">
-        +{points}
-      </span>
-    </div>
-  );
-}
-
-/** How long the Peach ring stays on the photo after a wrong guess. */
-const WRONG_FLASH_MS = 400;
-
-/**
- * A Peach ring on the photo for each wrong guess made while on screen (#183),
- * as the timed round flashes. It fades without reduced motion; with it, it
- * just shows and goes. Decorative: the guess panel says "isn't it".
- */
-function WrongFlash({ wrongGuesses, playing }: { wrongGuesses: number; playing: boolean }) {
-  const reduced = usePrefersReducedMotion();
-  const [seen, setSeen] = useState(wrongGuesses);
-  const [flashing, setFlashing] = useState(false);
-  if (wrongGuesses !== seen) {
-    setSeen(wrongGuesses);
-    if (wrongGuesses > seen) setFlashing(true);
-  }
-  useEffect(() => {
-    if (!flashing) return;
-    const id = setTimeout(() => setFlashing(false), WRONG_FLASH_MS);
-    return () => clearTimeout(id);
-  }, [flashing, seen]);
-  // A flash still running when the round ends would tint the solved photo.
-  const on = flashing && playing;
-  return (
-    <span
-      data-wrong-flash={on ? "on" : "off"}
-      aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 rounded-[10px] ring-4 ring-peach ring-inset ${reduced ? "" : "transition-opacity duration-300"} ${on ? "bg-peach/20 opacity-100" : "opacity-0"}`}
-    />
-  );
-}
-
-/** "+80" rising off the photo after the player's own correct guess (#283's float). None with reduced motion. */
-function PointsFloat({ points }: { points: number }) {
-  const reduced = usePrefersReducedMotion();
-  if (reduced) return null;
-  return (
-    <span
-      data-points-float
-      aria-hidden="true"
-      className="points-float pointer-events-none absolute rounded-lg border border-meadow-edge bg-meadow px-4 py-1 font-display text-3xl text-plum tabular-nums shadow-[0_4px_0_var(--color-meadow-shadow)]"
-    >
-      +{points}
-    </span>
-  );
-}
-
-/**
- * Image source and license, required by CC BY-SA. The server sends it only
- * after the round, because the source and file name often give the answer away.
- */
-function Credit({ credit }: { credit: Puzzle["credit"] }) {
-  const source = credit.url ? (
-    <a href={credit.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
-      {credit.source}
-    </a>
-  ) : (
-    credit.source
-  );
-  return (
-    <p className="text-center text-xs text-zinc-600 dark:text-zinc-400">
-      Photo: {source} ({credit.license})
-    </p>
   );
 }
