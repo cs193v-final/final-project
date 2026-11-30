@@ -99,9 +99,16 @@ test("the browser's Back and Forward buttons move between home and the game", as
   await picker(page).getByRole("link", { name: "Start practice" }).click();
   await expect(page).toHaveURL(PLAY_URL);
   await waitForGame(page);
+  // Let each page settle before the next history move (#170). Back and Forward
+  // a few milliseconds apart, with the router still syncing `?game=` or home's
+  // link prefetches still in flight, can leave Next's router on home after
+  // Forward (the game stays hidden in its preserved, inactive route). No
+  // person presses them that fast; the test isn't about that race.
+  await page.waitForLoadState("networkidle");
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(picker(page)).toBeVisible();
+  await page.waitForLoadState("networkidle");
   await page.goForward();
   await expect(page).toHaveURL(PLAY_URL);
   await waitForGame(page);
