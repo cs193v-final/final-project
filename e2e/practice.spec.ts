@@ -266,6 +266,41 @@ test("leaving /play while the game is still starting stays on the start screen",
 const IMAGE_URL = /\/img\/[0-9a-f]{32}\.webp/gu;
 const distinctImageUrls = (text: string) => new Set(text.match(IMAGE_URL) ?? []);
 
+test("a start that finishes while the next page is still loading doesn't pull the player back to /play (#316)", async ({ page }) => {
+  // Force the order (review of #322): the start is held until the
+  // leaderboard's request is on its way, and the leaderboard is held until the
+  // page has the start's result. So the result always lands mid-navigation.
+  let leaderboardRequested!: () => void;
+  const requested = new Promise<void>((resolve) => (leaderboardRequested = resolve));
+  let startAnswered!: () => void;
+  const answered = new Promise<void>((resolve) => (startAnswered = resolve));
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path === "/play" && (await request.headerValue("next-action"))) {
+      await requested;
+      const response = await route.fetch();
+      await route.fulfill({ response, body: await response.text() }).catch(() => {});
+      startAnswered();
+      return;
+    }
+    // The click's own request, not a prefetch of the link (production builds prefetch links in view).
+    if (request.method() === "GET" && path === "/leaderboard" && !(await request.headerValue("next-router-prefetch"))) {
+      leaderboardRequested();
+      await answered.then(() => new Promise((r) => setTimeout(r, 300)));
+    }
+    await route.fallback();
+  });
+
+  await page.goto("/play");
+  await expect(page.getByText("Starting a new game…")).toBeVisible();
+  await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Leaderboard" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Leaderboard" })).toBeVisible({ timeout: 10_000 });
+  // Give the page a couple of frames to (wrongly) act on the start's result.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(new URL(page.url()).pathname).toBe("/leaderboard");
+});
+
 test("the browser loads only the current full photo before Start round, without showing it (#279, #255, #57)", async ({ page }) => {
   // Keep every Server Action response, as watchServerActions does.
   const responses: string[] = [];

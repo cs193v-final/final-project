@@ -137,6 +137,91 @@ describe("PracticeGame start and resume (#54)", () => {
     expect(window.location.pathname + window.location.search).toBe("/");
   });
 
+  describe("a start that finishes while the player is leaving for another page (#316)", () => {
+    /** /play with a start held open, and two links: one to another page, one to /play itself. Like Next's Link, they don't navigate here. */
+    function slowStart() {
+      const server = backend();
+      const realStart = server.start.getMockImplementation()!;
+      const gate = deferred<void>();
+      server.start.mockImplementationOnce(async () => {
+        await gate.promise;
+        return realStart();
+      });
+      window.history.replaceState(null, "", "/play");
+      render(
+        <>
+          <a href="/leaderboard" onClick={(e) => e.preventDefault()}>
+            Leaderboard
+          </a>
+          <a href="/play" onClick={(e) => e.preventDefault()}>
+            Practice
+          </a>
+          <PracticeGame initial={null} start={server.start} act={server.act} get={server.get} />
+        </>,
+      );
+      const finish = async () => {
+        gate.resolve();
+        await waitFor(() => expect(server.received).toHaveLength(1));
+        await screen.findByText("Image 1 of 2");
+      };
+      return { finish };
+    }
+    const url = () => window.location.pathname + window.location.search;
+
+    it("doesn't put the game in the URL once a link to another page was clicked, so the navigation isn't replaced", async () => {
+      const { finish } = slowStart();
+      await userEvent.click(screen.getByRole("link", { name: "Leaderboard" }));
+      await finish();
+      expect(url()).toBe("/play");
+    });
+
+    it("doesn't either after Back or Forward to another page", async () => {
+      const { finish } = slowStart();
+      // Back to home: the URL has already changed when popstate fires.
+      window.history.pushState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await finish();
+      expect(url()).toBe("/");
+    });
+
+    it("still does after a same-page #fragment link like Skip to content, which fires popstate but stays on /play", async () => {
+      const { finish } = slowStart();
+      // A fragment link changes only the hash, so the path is still /play when popstate fires.
+      window.history.pushState(null, "", "/play#content");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await finish();
+      expect(url()).toMatch(/^\/play\?game=/);
+    });
+
+    it("puts the next game in the URL again on Play again after a leave that didn't happen", async () => {
+      const { finish } = slowStart();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("link", { name: "Leaderboard" })); // like a cancelled navigation: still on /play
+      await finish();
+      expect(url()).toBe("/play");
+
+      for (const answer of ["golden gate", "big ben"]) {
+        await user.click(await screen.findByRole("button", { name: "Start round" }));
+        await user.type(await screen.findByRole("textbox", { name: "What is it?" }), `${answer}{Enter}`);
+        await user.click(await screen.findByRole("button", { name: /Next image|See results/ }));
+      }
+      await user.click(await screen.findByRole("button", { name: "Play again" }));
+      await screen.findByText("Image 1 of 2");
+      expect(url()).toMatch(/^\/play\?game=/);
+    });
+
+    it("still does for a link opened in a new tab (ctrl-click), or one to this same page", async () => {
+      const { finish } = slowStart();
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}");
+      await user.click(screen.getByRole("link", { name: "Leaderboard" }));
+      await user.keyboard("{/Control}");
+      await user.click(screen.getByRole("link", { name: "Practice" }));
+      await finish();
+      expect(url()).toMatch(/^\/play\?game=/);
+    });
+  });
+
   it("resumes a game loaded on the server, with its clock, wrong guesses and score", async () => {
     const server = backend();
     const started = await server.start();
