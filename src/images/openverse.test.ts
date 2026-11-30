@@ -189,10 +189,36 @@ describe("findCandidates", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** A small photo with its own random blocky pattern, so no two calls look alike (the duplicate check). */
+  /**
+   * A small photo with its own blocky pattern, so no two calls look alike (the
+   * duplicate check). Seeded, so a test sees the same pixels on every run.
+   */
+  let seed = 1;
   const jpeg = (width = 128, height = 85) => {
-    const small = Buffer.from(Array.from({ length: 16 * 10 * 3 }, () => Math.floor(Math.random() * 256)));
+    let state = seed++ * 0x9e3779b9;
+    const random = () => {
+      // mulberry32
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const small = Buffer.from(Array.from({ length: 16 * 10 * 3 }, () => Math.floor(random() * 256)));
     return sharp(small, { raw: { width: 16, height: 10, channels: 3 } }).resize(width, height, { kernel: "nearest" }).jpeg().toBuffer();
+  };
+
+  /**
+   * A checkerboard on the fingerprint's own 9×8 grid, scaled by whole blocks.
+   * Every pair of neighbours differs by 190 levels, so resizing or
+   * recompressing it can't flip a fingerprint bit: a reliable "same photo".
+   * `invert` flips every bit: a reliably different one.
+   */
+  const checkerboard = (scale: number, invert = false) => {
+    const px = Buffer.alloc(9 * 8 * 3);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 9; x++) px.fill(((x + y) % 2 === 0) !== invert ? 220 : 30, (y * 9 + x) * 3, (y * 9 + x) * 3 + 3);
+    }
+    return sharp(px, { raw: { width: 9, height: 8, channels: 3 } }).resize(9 * scale, 8 * scale, { kernel: "nearest" }).jpeg().toBuffer();
   };
 
   const original = (n: number) => `https://upload.wikimedia.org/wikipedia/commons/a/ab/Giraffe_${n}.jpg`;
@@ -347,12 +373,12 @@ describe("findCandidates", () => {
   });
 
   it("skips a copy of a photo already saved under another file, even resized or recompressed", async () => {
-    const first = await jpeg(256, 160);
-    const resized = await sharp(first).resize(200, 125).jpeg({ quality: 60 }).toBuffer();
+    const first = await checkerboard(32); // 288×256
+    const resized = await sharp(first).resize(225, 200).jpeg({ quality: 60 }).toBuffer();
     const { fetchFn } = fakeWeb({
       openverse: { giraffe: [[commonsPhoto(1), commonsPhoto(2), commonsPhoto(3)]] },
       commons: { 1: { width: 4000, height: 2500 }, 2: { width: 3200, height: 2000 }, 3: { width: 3200, height: 2000 } },
-      files: { [thumb(1)]: first, [thumb(2)]: resized, [thumb(3)]: await jpeg() },
+      files: { [thumb(1)]: first, [thumb(2)]: resized, [thumb(3)]: await checkerboard(32, true) },
     });
     const lines: string[] = [];
     const opts = options(fetchFn, { perAnswer: 3, log: (line) => lines.push(line) });
