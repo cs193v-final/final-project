@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act as reactAct, render, screen, waitFor } from "@testing-library/react";
+import { act as reactAct, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runGameCall, type GameResult } from "@/game/game-result";
 import { START_GRACE_SECONDS } from "@/game/round";
+import { howToPlay } from "@/game/how-to-play";
 import { scoreAt } from "@/game/scoring";
 import {
   act,
@@ -66,8 +67,8 @@ function backend(puzzles: readonly Puzzle[] = PUZZLES, { realClock = false } = {
 }
 
 beforeEach(() => {
-  // Every photo loads at once, so Start round (which waits for it, #279) is on. Tests of loading fake their own.
-  fakeCanvas({}, { otherwise: testPhoto() });
+  // jsdom can't decode photos: these stand in, so the round screen draws each puzzle's effect.
+  fakeCanvas({ "/puzzles/p1.jpg": testPhoto(), "/puzzles/p2.jpg": testPhoto() });
 });
 
 afterEach(() => {
@@ -75,6 +76,11 @@ afterEach(() => {
   removeFakeCanvas();
   window.history.replaceState(null, "", "/");
 });
+
+/** The photo while the clock runs: the round screen's canvas, drawn with the puzzle's effect (#257). */
+const hiddenPhoto = () => screen.findByRole("img", { name: "The photo to guess, still hidden" });
+/** What a guess is worth now and the time left, as screen readers get it on demand (inside the "Points if you guess now" timer). */
+const liveScore = () => within(screen.getByRole("timer", { name: "Points if you guess now" })).getByText(/ seconds left$/);
 
 /** A game on screen, at image 1, ready (no clock running). */
 async function setup(puzzles: readonly Puzzle[] = PUZZLES) {
@@ -143,10 +149,9 @@ describe("PracticeGame start and resume (#54)", () => {
 
     render(<PracticeGame initial={initial} start={server.start} act={server.act} get={server.get} />);
     expect(screen.getByText("Image 1 of 2")).toBeInTheDocument();
-    expect(screen.getByRole("img")).toBeInTheDocument();
-    expect(screen.getByText("1 wrong guess")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("“bay bridge” isn't it (1 wrong guess). Keep going.");
-    expect(screen.getByText(/now ·/)).toHaveTextContent(`Worth ${scoreAt(5, CONFIG).toLocaleString("en-US")} points now`);
+    expect(await hiddenPhoto()).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Not it: “bay bridge” (1 wrong guess). Keep going.");
+    expect(liveScore()).toHaveTextContent(`${scoreAt(5, CONFIG).toLocaleString("en-US")} points, 25 seconds left`);
     expect(server.start).toHaveBeenCalledTimes(1); // only ours, above
   });
 
@@ -216,10 +221,13 @@ describe("PracticeGame timed rounds (#255)", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByText("The photo appears when you start.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.getByText(/Starts at/)).toHaveTextContent("Starts at 10,000 points and drops until you get it. 30 seconds per image.");
+    // Image 1's ready screen explains the rules (#282).
+    expect(screen.getByRole("region", { name: "How to play" })).toHaveTextContent("a correct guess scores 10,000 points");
 
     await user.click(screen.getByRole("button", { name: "Start round" }));
-    expect(await screen.findByRole("img")).toHaveAttribute("src", "/puzzles/p1.jpg");
+    // The puzzle's effect over the photo (#257), not the clear photo.
+    expect(await hiddenPhoto()).toHaveAttribute("data-effect-canvas");
+    expect(screen.queryByRole("img", { name: "The photo, fully clear" })).not.toBeInTheDocument();
     expect(input()).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Start round" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Zoom out|Skip/ })).not.toBeInTheDocument();
@@ -230,8 +238,11 @@ describe("PracticeGame timed rounds (#255)", () => {
     await startRound();
     server.clock.advance(START_GRACE_SECONDS + 12.5);
     await user.type(input(), "golden gate{Enter}");
-    expect(await screen.findByText(/for this image/)).toHaveTextContent("+2,575 points for this image");
-    expect(screen.getByText(/^Score/)).toHaveTextContent("Score 2575");
+    const earned = scoreAt(12.5, CONFIG);
+    expect(await screen.findByRole("region", { name: "Round result" })).toHaveTextContent(`+${earned.toLocaleString("en-US")} points in 12.5 s`);
+    expect(screen.getByText(/^Score/)).toHaveTextContent(`Score ${earned}`);
+    // Clear once it's over, with its credit.
+    expect(screen.getByRole("img", { name: "The photo, fully clear" })).toHaveAttribute("src", "/puzzles/p1.jpg");
   });
 
   it("counts the live score down with the clock, and at the limit asks the server, which ends the round", async () => {
@@ -241,7 +252,7 @@ describe("PracticeGame timed rounds (#255)", () => {
     render(<PracticeGame initial={null} start={server.start} act={server.act} get={server.get} />);
     await user.click(await screen.findByRole("button", { name: "Start round" }));
     await screen.findByRole("textbox", { name: "What is it?" });
-    expect(screen.getByText(/now ·/)).toHaveTextContent(/^Worth (10,000|9,9\d\d) points now · 30 s left$/);
+    expect(liveScore()).toHaveTextContent(/^(10,000|9,9\d\d) points, 30 seconds left$/);
     // Let the playing round's effects (its ticking clock) mount before jumping the time:
     // Start round's press may have gone out from an effect, a step later than the click (#279).
     await reactAct(async () => {});
@@ -250,17 +261,17 @@ describe("PracticeGame timed rounds (#255)", () => {
     // the time the server would score a guess sent now. (The fake clock also moves with
     // real time, so allow a few points of drift.)
     await reactAct(async () => vi.advanceTimersByTime(12_500));
-    const shown = Number(/Worth ([\d,]+)/.exec(screen.getByText(/now ·/).textContent ?? "")![1]!.replace(",", ""));
+    const shown = Number(/^([\d,]+) points,/.exec(liveScore().textContent ?? "")![1]!.replaceAll(",", ""));
     expect(shown).toBeLessThanOrEqual(scoreAt(12, CONFIG));
     expect(shown).toBeGreaterThan(scoreAt(12.2, CONFIG));
-    expect(screen.getByText(/now ·/)).toHaveTextContent("18 s left");
+    expect(liveScore()).toHaveTextContent("18 seconds left");
     expect(server.get).not.toHaveBeenCalled();
 
     // Past the limit (and the server's grace): the page asks the server, which times the round out.
     await reactAct(async () => vi.advanceTimersByTime(18_500));
     await waitFor(() => expect(server.get).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Time's up. It was Golden Gate Bridge."));
-    expect(screen.getByText(/for this image/)).toHaveTextContent("+0 points for this image");
+    expect(screen.getByRole("region", { name: "Round result" })).toHaveTextContent("+0 points");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next image" })).toHaveFocus();
   });
@@ -297,7 +308,7 @@ describe("PracticeGame loads each photo before Start round (#279)", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
 
     await reactAct(async () => slow.load());
-    expect(await screen.findByRole("img")).toHaveAttribute("src", "/puzzles/p1.jpg");
+    expect(await hiddenPhoto()).toBeInTheDocument();
     expect(server.act).toHaveBeenCalledOnce();
     expect(server.act).toHaveBeenCalledWith(expect.any(String), { type: "start" }, expect.any(Number));
   });
@@ -307,7 +318,7 @@ describe("PracticeGame loads each photo before Start round (#279)", () => {
     await waitFor(() => expect(start()).toHaveAttribute("aria-disabled", "false"));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     await user.click(start());
-    expect(await screen.findByRole("img")).toHaveAttribute("src", "/puzzles/p1.jpg");
+    expect(await hiddenPhoto()).toBeInTheDocument();
     expect(server.act).toHaveBeenCalledOnce();
   });
 
@@ -334,6 +345,22 @@ describe("PracticeGame loads each photo before Start round (#279)", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument(); // waiting for photo 2
     await reactAct(async () => second.load());
     expect(await screen.findByRole("textbox", { name: "What is it?" })).toBeInTheDocument();
+  });
+});
+
+describe("PracticeGame rules on the first round's ready screen (#282)", () => {
+  it("lists How to play from the game's scoring before image 1, and not again before image 2", async () => {
+    const { user, input, startRound } = await setup();
+    const rules = screen.getByRole("region", { name: "How to play" });
+    expect(within(rules).getAllByRole("listitem").map((li) => li.textContent)).toEqual([...howToPlay(CONFIG)]);
+
+    await startRound();
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+    await user.type(input(), "golden gate{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Next image" }));
+    expect(await screen.findByText("Image 2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start round" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
   });
 });
 
@@ -439,7 +466,7 @@ describe("PracticeGame when a limit is hit (#85)", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Start round" }));
-    expect(await screen.findByRole("img")).toBeInTheDocument();
+    expect(await hiddenPhoto()).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -460,7 +487,7 @@ describe("PracticeGame when a limit is hit (#85)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That's the most guesses one image allows. This image ends when its time runs out.",
     );
-    expect(screen.getByText(`${MAX_WRONG_GUESSES_PER_ROUND} wrong guesses`)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(`(${MAX_WRONG_GUESSES_PER_ROUND} wrong guesses)`);
 
     server.clock.advance(40);
     await user.type(screen.getByRole("textbox", { name: "What is it?" }), "golden gate{Enter}");
@@ -476,8 +503,7 @@ describe("PracticeGame guessing", () => {
     expect(input()).toHaveFocus();
     await user.type(input(), "  Bay  Bridge {Enter}");
     expect(input()).toHaveValue("");
-    await waitFor(() => expect(status()).toHaveTextContent("“bay bridge” isn't it (1 wrong guess). Keep going."));
-    expect(screen.getByText("1 wrong guess")).toBeInTheDocument();
+    await waitFor(() => expect(status()).toHaveTextContent("Not it: “bay bridge” (1 wrong guess). Keep going."));
   });
 
   it("changes the announced text when the same wrong guess is repeated", async () => {
@@ -514,7 +540,7 @@ describe("PracticeGame guessing", () => {
   });
 
   it("plays through every image to the final score, with each round's time, and can restart", async () => {
-    const { user, input, status, server, startRound } = await setup();
+    const { user, input, server, startRound } = await setup();
 
     await startRound();
     server.clock.advance(START_GRACE_SECONDS + 5);
@@ -523,7 +549,8 @@ describe("PracticeGame guessing", () => {
     await user.click(await screen.findByRole("button", { name: "Next image" }));
 
     expect(await screen.findByText("Image 2 of 2")).toBeInTheDocument();
-    expect(status()).toHaveTextContent(""); // feedback reset for the new image
+    // No feedback left over from image 1: the ready screen's status line (the photo's, #279) says nothing.
+    expect(screen.getByRole("status")).toHaveTextContent("");
     expect(screen.queryByRole("img")).not.toBeInTheDocument(); // the next photo waits for its start
     await startRound();
     server.clock.advance(31);

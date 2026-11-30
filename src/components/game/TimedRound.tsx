@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes } from "react";
 import { speedLabel, speedTier, STREAK_SHOWN_FROM, type SpeedTier } from "@/game/feedback";
+import { howToPlay } from "@/game/how-to-play";
 import { formatPoints, formatSeconds, readClock, secondsNow, steppedProgress, type ClockReading } from "@/game/round-clock";
 import type { Puzzle, PuzzleEffect, TimedScoringConfig } from "@/game/types";
 import { Button, chipClass, TextInput } from "../ui/controls";
@@ -63,6 +64,12 @@ export type TimedRoundProps = {
   streak?: number;
   /** A move is on its way to the server: buttons are marked disabled and ignored. */
   pending?: boolean;
+  /**
+   * Lists the rules on the ready screen (#282): the same lines as the home
+   * page's How to play, from `scoring`. For the game's first round, since a
+   * player can land on a mode (the daily's share link) without seeing them.
+   */
+  showRules?: boolean;
   onStart: () => void;
   onGuess: (guess: string) => void;
   onNext: () => void;
@@ -127,6 +134,7 @@ export function TimedRound({
   isLastRound,
   streak = 0,
   pending = false,
+  showRules = false,
   onStart,
   onGuess,
   onNext,
@@ -162,6 +170,7 @@ export function TimedRound({
   }, [localTimeUp, onTimeUp]);
 
   const over = phase === "correct" || phase === "timedOut";
+  const rulesId = useId();
 
   return (
     <div className="relative flex w-full max-w-md flex-col items-center gap-4">
@@ -222,9 +231,22 @@ export function TimedRound({
 
       {phase === "ready" ? (
         <div className="flex flex-col items-center gap-2 text-center">
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">
-            The score starts at {formatPoints(scoring.maxPoints)} and drains until you guess right.
-          </p>
+          {showRules ? (
+            <section aria-labelledby={rulesId} className="w-full text-left">
+              <h2 id={rulesId} className="text-sm font-semibold">
+                How to play
+              </h2>
+              <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+                {howToPlay(scoring).map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
+              </ol>
+            </section>
+          ) : (
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              The score starts at {formatPoints(scoring.maxPoints)} and drains until you guess right.
+            </p>
+          )}
           {/* Pressed before the photo is in, it waits for it (#279), marked aria-disabled so it keeps focus. */}
           <Button
             size="lg"

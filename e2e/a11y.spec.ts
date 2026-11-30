@@ -79,8 +79,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await checkScreen(page, "game, ready");
       await startRound(page);
       await checkScreen(page, "game, first image");
-      // The image has a text alternative, and it never gives the answer away.
-      const alt = (await page.getByRole("img", { name: /mystery image/i }).getAttribute("alt")) ?? "";
+      // The photo has a text alternative, and it never gives the answer away.
+      const alt = (await page.getByRole("img", { name: "The photo to guess, still hidden" }).getAttribute("aria-label")) ?? "";
       for (const answer of [first.answer, ...first.acceptedAnswers]) {
         expect(alt.toLowerCase()).not.toContain(answer.toLowerCase());
       }
@@ -151,7 +151,7 @@ test("right and wrong are told apart by their words and a symbol, not only by co
 
   await startRound(page);
   await guess(page, "definitely not it");
-  await expect(status).toContainText("isn't it (1 wrong guess)");
+  await expect(status).toContainText("Not it: “definitely not it” (1 wrong guess)");
   await expect(status.getByText("✗", { exact: true })).toBeVisible();
   await expect(status).not.toContainText("✓");
 

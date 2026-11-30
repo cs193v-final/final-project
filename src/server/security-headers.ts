@@ -6,7 +6,7 @@
 // prerendering) serves a static shell that can't carry one, so scripts are
 // limited to our own origin plus Next's inline bootstrap ('unsafe-inline').
 // A nonce or hash-based script policy can follow. Styles allow inline
-// because React renders `style={...}` as style attributes (ImageViewer).
+// because React renders `style={...}` as style attributes (the round screen).
 // `frame-ancestors 'none'` stops other sites framing the app (clickjacking),
 // which matters for the login and sign-up forms.
 
