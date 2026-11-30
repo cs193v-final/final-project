@@ -112,7 +112,7 @@ describe("npm run db:seed -- --dry-run", { timeout: 30_000 }, () => {
 
   it("refuses private content anywhere in the repo that git would commit", () => {
     const { code, out } = seed(writeContent(join(root, "src/puzzles"), `seed-test-${process.pid}.json`, FRUIT));
-    expect(out).toContain("private content can't live in the repo unless it's git-ignored");
+    expect(out).toContain("inside the repo and not git-ignored");
     expect(code).toBe(1);
   });
 
@@ -169,7 +169,7 @@ describe("npm run db:seed -- --dry-run", { timeout: 30_000 }, () => {
     const tracked = relative(dir, join(root, "public/puzzles/pz-dbdb4dee.jpg"));
     const committable = { ...FRUIT, puzzles: [{ ...FRUIT.puzzles[0], imageUrl: tracked }] };
     const { code, out } = seed(writeContent(dir, "fruit.json", committable, { photos: false }));
-    expect(out).toContain("private content can't live in the repo unless it's git-ignored");
+    expect(out).toContain("inside the repo and not git-ignored");
     expect(code).toBe(1);
   });
 

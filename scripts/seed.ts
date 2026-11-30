@@ -17,15 +17,15 @@
 //
 // Runs directly in Node 24 (type stripping), so imports keep their `.ts`.
 
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { seedContent } from "../src/db/content.ts";
 import { combineContent, parseContent, type Content } from "../src/game/packs.ts";
 import { parsePuzzles } from "../src/game/puzzles.ts";
 import { errorLines } from "./error-lines.ts";
+import { assertNotCommittable } from "./not-committable.ts";
 import { connect } from "./seed-db.ts";
 import { cutPuzzleImages, originalPath, storedImageSettings } from "./seed-images.ts";
 
@@ -63,32 +63,6 @@ function contentFiles(paths: string[]): string[] {
   });
 }
 
-/** Whether `file` (after following symlinks) is inside the repo. */
-function inRepo(file: string): string | null {
-  const rel = relative(realpathSync(root), realpathSync(file));
-  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : rel;
-}
-
-/**
- * Private content must not be committable: outside the repo, or git-ignored.
- * Symlinks are followed first, so `content/` linked to a shared drive counts as
- * outside the repo.
- */
-function assertNotCommittable(file: string) {
-  const rel = inRepo(file);
-  if (rel === null) return;
-  try {
-    execFileSync("git", ["check-ignore", "-q", rel], { cwd: root, stdio: "pipe" });
-  } catch (error) {
-    if ((error as { status?: number }).status === 1) {
-      throw new Error(
-        `${rel}: private content can't live in the repo unless it's git-ignored. Move it to content/ or outside the repo.`,
-      );
-    }
-    throw new Error(`${rel}: couldn't ask git whether it's ignored: ${String((error as { stderr?: unknown }).stderr ?? error).trim()}`);
-  }
-}
-
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
@@ -105,7 +79,8 @@ async function main() {
   const paths = positionals.length > 0 ? positionals : existsSync(defaultDir) ? [defaultDir] : [];
 
   const files = contentFiles(paths);
-  files.forEach(assertNotCommittable);
+  // Private content must not be committable: outside the repo, or git-ignored (#52).
+  for (const file of files) assertNotCommittable(file, root);
   // Which folder each content puzzle came from: its relative imageUrl is the
   // original photo, next to its file. Practice puzzles aren't in here.
   const contentDirOf = new Map<string, string>();
@@ -134,7 +109,7 @@ async function main() {
       ? content.puzzles.map((p) => {
           const contentDir = contentDirOf.get(p.id) ?? null;
           const file = originalPath(p, contentDir, root);
-          if (contentDir !== null) assertNotCommittable(file);
+          if (contentDir !== null) assertNotCommittable(file, root);
           return [p.id, file] as const;
         })
       : [],
