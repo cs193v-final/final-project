@@ -138,6 +138,39 @@ describe("exportPack", () => {
     expect(existsSync(join(content, "red-things.json"))).toBe(false);
   });
 
+  it("first downloads the originals still missing (#327), for the pack's photos only", async () => {
+    const { content, themeDir } = setup();
+    for (const id of ["pz-0000aaaa", "pz-0000bbbb"]) rmSync(join(themeDir, `${id}.jpg`)); // previews only so far
+    saveReview(themeDir, "pz-0000aaaa", { status: "approved", effect: "zoom" });
+    saveReview(themeDir, "pz-0000bbbb", { status: "approved", effect: "tiles" });
+    const fetched: string[] = [];
+    const fetchOriginal = async (c: Candidate) => {
+      fetched.push(c.id);
+      writeFileSync(join(themeDir, c.file), PHOTO);
+    };
+    const result = await exportPack(content, themeDir, "red-things", { ...request, puzzleIds: ["pz-0000aaaa"] }, { fetchOriginal });
+    expect(fetched).toEqual(["pz-0000aaaa"]);
+    expect(existsSync(join(content, "photos", result.packId, "pz-0000aaaa.jpg"))).toBe(true);
+  });
+
+  it("doesn't download anything for photos that aren't approved", async () => {
+    const { content, themeDir } = setup();
+    rmSync(join(themeDir, "pz-0000bbbb.jpg"));
+    saveReview(themeDir, "pz-0000aaaa", { status: "approved", effect: "zoom" });
+    const fetchOriginal = async () => {
+      throw new Error("should not be called");
+    };
+    await expect(exportPack(content, themeDir, "red-things", request, { fetchOriginal })).rejects.toThrow(/pz-0000bbbb isn't approved/);
+  });
+
+  it("says how to get a missing original when it can't download one itself", async () => {
+    const { content, themeDir } = setup();
+    rmSync(join(themeDir, "pz-0000aaaa.jpg"));
+    saveReview(themeDir, "pz-0000aaaa", { status: "approved", effect: "zoom" });
+    await expect(exportPack(content, themeDir, "red-things", { ...request, puzzleIds: ["pz-0000aaaa"] })).rejects.toThrow(/npm run images:fetch-approved -- --theme red-things/u);
+    expect(existsSync(join(content, "red-things.json"))).toBe(false);
+  });
+
   it("refuses an export whose answer would leak through an id, like the seed script", async () => {
     const { content, themeDir } = setup();
     writeFileSync(join(themeDir, "candidates.json"), JSON.stringify([candidate("pz-0000aaaa", "aaaa")]));

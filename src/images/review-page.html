@@ -380,6 +380,22 @@ function card(c) {
   const credit = el("p", { className: "credit" });
   const link = /^https:\/\//.test(c.credit.url || "") ? el("a", { href: c.credit.url, target: "_blank", rel: "noopener noreferrer", textContent: "source" }) : null;
   credit.append(`${c.credit.source} · ${c.credit.license} · ${c.width}×${c.height}`, ...(link ? [" · ", link] : []));
+  // The full-size original (#327): downloaded once, when asked for, then opened in a new tab.
+  const full = el("button", { textContent: "Full size", title: "Download the full-size photo (once) and open it in a new tab" });
+  full.onclick = async () => {
+    const tab = window.open("", "_blank"); // opened now, while it's still a click, so it isn't blocked
+    full.disabled = true; full.textContent = "Downloading…"; err.textContent = "";
+    try {
+      const result = await api(`/api/${theme}/${c.id}/original`, { method: "POST", body: "{}" });
+      if (tab) tab.location.href = result.url; else window.location.href = result.url;
+    } catch (error) {
+      if (tab) tab.close();
+      err.textContent = `Full size: ${error.message}`;
+    } finally {
+      full.disabled = false; full.textContent = "Full size";
+    }
+  };
+  credit.append(" · ", full);
   const title = el("p", { className: "credit", textContent: `Title: ${c.title || "(none)"}` });
   const extras = r.answer || (r.acceptedAnswers || []).length || r.note;
   const more = el("details", { className: "more", open: Boolean(extras) }, el("summary", { textContent: "Answer, alternates and note" }),
@@ -488,6 +504,10 @@ for (const id of ["ptitle", "ptheme", "pkind", "pdate"]) $(id).addEventListener(
 
 $("export").onclick = async () => {
   const msg = $("exportMsg");
+  const button = $("export");
+  // Exporting re-encodes every photo and may first download full-size ones (#327): say so, and don't take a second click.
+  button.disabled = true; button.textContent = "Exporting…";
+  msg.className = "msg"; msg.textContent = "Exporting… (downloading any full-size photos not downloaded yet, then saving)";
   try {
     const result = await api(`/api/${theme}/export`, { method: "POST", body: JSON.stringify(packFields()) });
     exported = result.exported;
@@ -497,6 +517,8 @@ $("export").onclick = async () => {
     void loadThemes(theme);
   } catch (error) {
     msg.className = "msg bad"; msg.textContent = `Not exported: ${error.message}`;
+  } finally {
+    renderPackPanel(); // the button's label and state again
   }
 };
 $("theme").onchange = (e) => loadTheme(e.target.value);

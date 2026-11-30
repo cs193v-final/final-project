@@ -27,6 +27,7 @@
     "db:solve-ai": "node scripts/solve-ai.ts",
     "clip:install": "npm ci --prefix tools/clip --no-audit --no-fund",
     "images:find": "node scripts/find-images.ts",
+    "images:fetch-approved": "node scripts/fetch-approved.ts",
     "images:preview": "node scripts/preview-levels.ts",
     "images:clip": "node scripts/clip-photo.ts",
     "images:review": "node scripts/review-images.ts"
