@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test } from "@playwright/test";
 
 import sample from "@/puzzles/sample.json" with { type: "json" };
@@ -67,6 +69,16 @@ test("plays today's daily from the home screen to the result, once", async ({ pa
   const shared = await page.evaluate(() => navigator.clipboard.readText());
   expect(shared).toMatch(new RegExp(`daily · \\w+ \\d+ · ${THEME.replace(/[()]/gu, "\\$&")}\\n[⬛🟩🟨🟧🟥]{${puzzleIds.length}} \\d+/\\d+`, "u"));
   for (const puzzle of sample) expect(shared.toLowerCase()).not.toContain(puzzle.answer.toLowerCase());
+
+  // Share image: where files can't be shared, the card is downloaded as a PNG (#321).
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Share image" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^squint-daily-\w+-\d+\.png$/u);
+  const png = await readFile(await download.path());
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+  await expect(page.getByRole("status").filter({ hasText: "Saved the image" })).toBeVisible();
 
   // Coming back the same day shows the same result, not the intro or a new game.
   await page.reload();
