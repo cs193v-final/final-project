@@ -86,6 +86,12 @@ export function PracticeGame({
   // starting). Results that arrive after that are ignored, so they can't
   // rewrite the URL of the page the player is on now.
   const mounted = useRef(false);
+  // True once the player has started to leave this page (a link to another
+  // page, or Back/Forward), while it's still mounted: the next page may still
+  // be loading. A start that finishes then mustn't put `?game=` in the URL:
+  // Next folds `replaceState` into its router, which would replace the
+  // navigation in progress and pull the player back here (#316).
+  const leaving = useRef(false);
 
   /**
    * Run one server round trip, unless one is already running. A Server Action
@@ -119,13 +125,16 @@ export function PracticeGame({
   }
 
   function newGame() {
+    // A new start (Play again, Try again): any earlier "leaving" was cancelled, so it doesn't stick.
+    leaving.current = false;
     return exclusive(async () => {
       const result = await start();
       if (!mounted.current) return;
       if (result.ok) {
         setAnswers({});
-        // Put the game in the URL, so a refresh resumes it (the page loads it with getGame).
-        window.history.replaceState(null, "", gameHref(result.view.gameId));
+        // Put the game in the URL, so a refresh resumes it (the page loads it
+        // with getGame), unless the player is on the way to another page.
+        if (!leaving.current) window.history.replaceState(null, "", gameHref(result.view.gameId));
       }
       show(result);
     });
@@ -172,6 +181,32 @@ export function PracticeGame({
     mounted.current = true;
     return () => {
       mounted.current = false;
+    };
+  }, []);
+
+  // Notice the player leaving before the next page has loaded (#316): a
+  // plain click on a link to another page here, or Back/Forward.
+  useEffect(() => {
+    // Shown again (Next keeps a page's state when you come back to it): not leaving anymore.
+    leaving.current = false;
+    const here = window.location.pathname;
+    function onClick(event: MouseEvent) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(link instanceof HTMLAnchorElement) || (link.target !== "" && link.target !== "_self")) return;
+      const to = new URL(link.href, window.location.href);
+      if (to.origin === window.location.origin && to.pathname !== window.location.pathname) leaving.current = true;
+    }
+    function onPopState() {
+      // Only Back/Forward to another page: a same-page #fragment link (like
+      // "Skip to content") fires popstate too, and must not count (review of #322).
+      if (window.location.pathname !== here) leaving.current = true;
+    }
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("popstate", onPopState);
     };
   }, []);
 
