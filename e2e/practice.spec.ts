@@ -97,7 +97,10 @@ test("plays the practice game from the start screen to the final score and again
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(score(page)).toHaveText("Score 0");
   // Ready: what the image starts at, and no photo until Start round (#255).
-  await expect(page.getByText(/^The score starts at/)).toContainText(TIMED_SCORING_CONFIG.maxPoints.toLocaleString("en-US"));
+  // The first round's ready screen explains the rules, from the game's scoring (#282).
+  const rules = page.getByRole("region", { name: "How to play" });
+  await expect(rules).toContainText(`a correct guess scores ${TIMED_SCORING_CONFIG.maxPoints.toLocaleString("en-US")} points`);
+  await expect(rules).toContainText(`After ${TIMED_SCORING_CONFIG.limitSeconds} seconds the round ends with 0. Wrong guesses cost nothing.`);
   await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
   await expect(startRoundButton(page)).toBeFocused();
 
@@ -129,6 +132,7 @@ test("plays the practice game from the start screen to the final score and again
   for (let i = 1; i < count; i++) {
     const p = puzzleAt(i);
     await expect(page.getByText(`Image ${i + 1} of ${count}`)).toBeVisible();
+    await expect(page.getByRole("region", { name: "How to play" })).toHaveCount(0); // only the first round explains the rules
     await expect(page.getByText(/^Photo:/)).toBeHidden();
     await startRound(page);
     await actions.expectNoAnswer(p);

@@ -290,6 +290,8 @@ export function PracticeGame({
         isLastRound={round.position === round.puzzleCount}
         streak={correctStreak(view.results.slice(0, round.position - 1).map((r) => r.outcome))}
         pending={pending}
+        // The first round's ready screen lists the rules (#282): a player can land here straight from a share link.
+        showRules={round.position === 1}
         onStart={() => void send({ type: "start" })}
         onGuess={(guess) => void send({ type: "guess", guess })}
         onNext={() => void send({ type: "next" })}
