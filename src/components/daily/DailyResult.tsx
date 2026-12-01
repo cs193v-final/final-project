@@ -3,13 +3,16 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { resetLabel } from "@/components/daily/DailyIntroScreen";
+import { shareCardImage } from "@/components/daily/shareCardImage";
 import { StreakNote } from "@/components/daily/StreakNote";
+import { beatAiText } from "@/components/game/FinalScore";
 import { ROW_IN_TIMING, useCountUp, usePrefersReducedMotion } from "@/components/game/motion";
 import { Button, ButtonLink, SectionHeading, TextLink } from "@/components/ui/controls";
 import { CAPS_LABEL, CARD, CARD_ROW, chipClass, joinClasses, TEXT_INPUT } from "@/components/ui/styles";
 import type { DailyIntro } from "@/game/daily";
 import { DEFAULT_DAILY_RESET } from "@/game/daily-date";
 import { betterThanPercent, formatCountdown, nextChallengeAt, shareText, type DailyStats } from "@/game/daily-result";
+import { shareCard, type ShareCard } from "@/game/share-card";
 import type { StreakSummary } from "@/game/streak";
 import type { GameView } from "@/game/types";
 import { GAME_NAME } from "@/site";
@@ -27,6 +30,7 @@ export type DailyResultProps = {
   /** For tests: the clock and the share/copy functions. */
   now?: () => Date;
   share?: (text: string) => Promise<"shared" | "copied">;
+  shareImage?: (card: ShareCard, text: string) => Promise<"shared" | "saved">;
 };
 
 /**
@@ -109,10 +113,10 @@ const ROW_RISE: Keyframe[] = [{ transform: "translateY(6px)" }, { transform: "tr
  * how the player did on each image against everyone else who finished today
  * ("better than 62% of players").
  */
-export function DailyResult({ intro, view, loadStats, streak, now = systemNow, share = defaultShare }: DailyResultProps) {
+export function DailyResult({ intro, view, loadStats, streak, now = systemNow, share = defaultShare, shareImage = shareCardImage }: DailyResultProps) {
   const time = useNow(now);
   const [stats, setStats] = useState<DailyStats | null | "loading">("loading");
-  const [shareStatus, setShareStatus] = useState<"idle" | "shared" | "copied" | "failed">("idle");
+  const [shareStatus, setShareStatus] = useState<"idle" | "shared" | "copied" | "saved" | "failed">("idle");
 
   useEffect(() => {
     let live = true;
@@ -124,7 +128,7 @@ export function DailyResult({ intro, view, loadStats, streak, now = systemNow, s
     };
   }, [loadStats, intro.date]);
 
-  const text = shareText({
+  const result = {
     gameName: GAME_NAME,
     date: intro.date,
     theme: intro.pack?.theme ?? "",
@@ -134,7 +138,8 @@ export function DailyResult({ intro, view, loadStats, streak, now = systemNow, s
     // The game's own scoring (#64): each round was worth maxPoints at most.
     maxTotal: view.scoring.maxPoints * view.results.length,
     ...(typeof window === "undefined" ? {} : { url: `${window.location.origin}/daily` }),
-  });
+  };
+  const text = shareText(result);
 
   async function onShare() {
     try {
@@ -143,6 +148,17 @@ export function DailyResult({ intro, view, loadStats, streak, now = systemNow, s
       // Closing the share sheet is not a failure.
       if (error instanceof DOMException && error.name === "AbortError") return;
       setShareStatus("failed");
+    }
+  }
+
+  /** The image card (#321); if it can't be made or shared, the text instead. */
+  async function onShareImage() {
+    const versusAi = view.beatAi === undefined ? null : beatAiText(view.beatAi, view.results.length);
+    try {
+      setShareStatus(await shareImage(shareCard({ ...result, versusAi }), text));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      await onShare();
     }
   }
 
@@ -180,6 +196,9 @@ export function DailyResult({ intro, view, loadStats, streak, now = systemNow, s
         <Button onClick={() => void onShare()} size="lg">
           Share result
         </Button>
+        <Button onClick={() => void onShareImage()} variant="secondary">
+          Share image
+        </Button>
         <ButtonLink href="/leaderboard" variant="secondary">
           Leaderboard
         </ButtonLink>
@@ -189,6 +208,7 @@ export function DailyResult({ intro, view, loadStats, streak, now = systemNow, s
       </div>
       <p role="status" className="min-h-5 text-sm text-zinc-700 dark:text-zinc-300">
         {shareStatus === "copied" ? "Copied to the clipboard, with no answers in it." : null}
+        {shareStatus === "saved" ? "Saved the image, with no answers or photos in it." : null}
         {shareStatus === "shared" ? "Shared." : null}
         {shareStatus === "failed" ? "Couldn't share. Copy this instead:" : null}
       </p>

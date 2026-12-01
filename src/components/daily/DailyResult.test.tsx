@@ -161,6 +161,47 @@ describe("DailyResult", () => {
   });
 });
 
+describe("DailyResult image card (#321)", () => {
+  const press = async (props: Partial<Parameters<typeof DailyResult>[0]>) => {
+    const all = setup({ view: { ...VIEW, answers: ["Kiwi", "Lychee"] }, ...props });
+    await all.user.click(screen.getByRole("button", { name: "Share image" }));
+    return all;
+  };
+
+  it("shares a card of the result with no answers, puzzle ids or photos, and the text with it", async () => {
+    const shareImage = vi.fn<NonNullable<Parameters<typeof DailyResult>[0]["shareImage"]>>(async () => "saved");
+    await press({ shareImage });
+    const [card, text] = shareImage.mock.calls[0]!;
+    expect(card.tiles).toEqual([
+      { tone: "green", label: "2.0 s" },
+      { tone: "black", label: "Missed" },
+    ]);
+    expect(card.total).toBe("8479");
+    expect(JSON.stringify([card, text])).not.toMatch(/Kiwi|Lychee|pz-|\/img\//u);
+    expect(text).toContain("🟩⬛ 8479/20000");
+    expect(screen.getByRole("status")).toHaveTextContent("Saved the image, with no answers or photos in it.");
+  });
+
+  it("adds how the game went against the AI once the server sends it (#278)", async () => {
+    const shareImage = vi.fn<NonNullable<Parameters<typeof DailyResult>[0]["shareImage"]>>(async () => "shared");
+    await press({ shareImage, view: { ...VIEW, beatAi: { beaten: 1, played: 2 } } });
+    expect(shareImage.mock.calls[0]![0].versusAi).toBe("You beat the AI on 1 of 2.");
+    expect(screen.getByRole("status")).toHaveTextContent("Shared.");
+  });
+
+  it("falls back to the text share when the image can't be made or shared", async () => {
+    const { share } = await press({ shareImage: vi.fn(async () => Promise.reject(new Error("no canvas"))) });
+    expect(share).toHaveBeenCalledWith(expect.stringContaining("🟩⬛ 8479/20000"));
+    expect(screen.getByRole("status")).toHaveTextContent("Copied to the clipboard, with no answers in it.");
+  });
+
+  it("treats closing the share sheet as nothing: no text share after it", async () => {
+    const { share } = await press({ shareImage: vi.fn(async () => Promise.reject(new DOMException("closed", "AbortError"))) });
+    expect(share).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+});
+
 describe("DailyResult look (#183)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

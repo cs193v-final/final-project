@@ -9,9 +9,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import sharp from "sharp";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Suggest } from "../src/images/alternates.ts";
+import { createHttp, type Fetch } from "../src/images/http.ts";
 import { createHandler } from "./review-images.ts";
 
 let server: Server;
@@ -183,5 +184,94 @@ describe("review server", () => {
     for (const path of ["/api/..%2F..%2Fetc", "/img/red-things/..%2Fcandidates.json", "/img/red-things/candidates.json", "/api/RED"]) {
       expect((await fetch(`${base}${path}`)).status, path).toBe(404);
     }
+  });
+});
+
+describe("review server, with previews only (#327)", () => {
+  let server2: Server;
+  let base2: string;
+  let content2: string;
+  let themeDir: string;
+  const ORIGINAL_URL = (id: string) => `https://upload.wikimedia.org/wikipedia/commons/a/ab/${id}.jpg`;
+  let original: Buffer;
+  const fetchFn = vi.fn<Fetch>(async (url) => (url.startsWith("https://upload.wikimedia.org/") ? new Response(new Uint8Array(original), { status: 200 }) : new Response("", { status: 404 })));
+
+  const candidate = (id: string) => ({
+    id,
+    file: `${id}.jpg`,
+    preview: `${id}.preview.jpg`,
+    answer: "giraffe",
+    width: 3200,
+    height: 2000,
+    credit: { source: "Jane Doe, via Wikimedia Commons", license: "CC0 1.0", url: "https://commons.wikimedia.org/w/index.php?curid=1" },
+    title: "t",
+    source: "openverse",
+    sourceId: `ov-${id}`,
+    openverseId: `ov-${id}`,
+    originalUrl: ORIGINAL_URL(id),
+  });
+
+  beforeAll(async () => {
+    original = await sharp({ create: { width: 3200, height: 2000, channels: 3, background: "#c93" } }).jpeg().toBuffer();
+    content2 = mkdtempSync(join(tmpdir(), "review-server-previews-"));
+    themeDir = join(content2, "candidates", "giraffes");
+    mkdirSync(themeDir, { recursive: true });
+    const ids = ["pz-0000cccc", "pz-0000dddd", "pz-0000eeee"];
+    const preview = await sharp({ create: { width: 1280, height: 800, channels: 3, background: "#c93" } }).jpeg().toBuffer();
+    for (const id of ids) writeFileSync(join(themeDir, `${id}.preview.jpg`), preview);
+    writeFileSync(join(themeDir, "candidates.json"), JSON.stringify(ids.map(candidate)));
+    server2 = createServer();
+    await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", resolve));
+    const p = (server2.address() as AddressInfo).port;
+    server2.on("request", createHandler({ contentDir: content2, port: p, http: createHttp({ fetch: fetchFn, sleep: async () => {}, log: () => {} }), log: () => {} }));
+    base2 = `http://127.0.0.1:${p}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server2.close(resolve));
+    rmSync(content2, { recursive: true, force: true });
+  });
+
+  const post = (path: string, body: unknown) => fetch(`${base2}${path}`, { method: "POST", ...json(body, base2) });
+
+  it("shows the saved preview while the original isn't downloaded", async () => {
+    const res = await fetch(`${base2}/img/giraffes/pz-0000cccc.jpg`);
+    expect(res.status).toBe(200);
+    expect((await sharp(Buffer.from(await res.arrayBuffer())).metadata()).width).toBe(1280);
+    expect((await fetch(`${base2}/full/giraffes/pz-0000cccc.jpg`)).status).toBe(404); // not downloaded yet
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("downloads the original when asked for full size, once, and serves it as it is", async () => {
+    const res = await post("/api/giraffes/pz-0000cccc/original", {});
+    expect(await res.json()).toEqual({ ok: true, result: "downloaded", url: "/full/giraffes/pz-0000cccc.jpg" });
+    const full = await fetch(`${base2}/full/giraffes/pz-0000cccc.jpg`);
+    expect(full.headers.get("content-type")).toBe("image/jpeg");
+    expect(Buffer.from(await full.arrayBuffer())).toEqual(original);
+    expect(await (await post("/api/giraffes/pz-0000cccc/original", {})).json()).toMatchObject({ result: "here" });
+    expect(fetchFn.mock.calls.filter(([url]) => url === ORIGINAL_URL("pz-0000cccc"))).toHaveLength(1);
+    // The card now shows a preview made from the original.
+    expect((await sharp(Buffer.from(await (await fetch(`${base2}/img/giraffes/pz-0000cccc.jpg`)).arrayBuffer())).metadata()).width).toBe(1600);
+  });
+
+  it("refuses a full-size request for a photo that isn't a candidate, or from another site", async () => {
+    expect((await post("/api/giraffes/pz-ffffffff/original", {})).status).toBe(404);
+    const cross = await fetch(`${base2}/api/giraffes/pz-0000cccc/original`, { method: "POST", ...json({}, "https://evil.example") });
+    expect(cross.status).toBe(403);
+  });
+
+  it("starts downloading the original in the background when a photo is approved", async () => {
+    const res = await fetch(`${base2}/api/giraffes/pz-0000dddd`, { method: "PUT", ...json({ status: "approved", effect: "zoom" }, base2) });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(readdirSync(themeDir)).toContain("pz-0000dddd.jpg"));
+  });
+
+  it("downloads any original still missing when exporting", async () => {
+    await fetch(`${base2}/api/giraffes/pz-0000eeee`, { method: "PUT", ...json({ status: "rejected" }, base2) }); // not approved: nothing fetched
+    await fetch(`${base2}/api/giraffes/pz-0000eeee`, { method: "PUT", ...json({ status: "approved", effect: "tiles" }, base2) });
+    const res = await post("/api/giraffes/export", { title: "Giraffes", theme: "Giraffes", kind: "daily", puzzleIds: ["pz-0000eeee"] });
+    expect(res.status).toBe(200);
+    const { packId } = await res.json();
+    expect(readdirSync(join(content2, "photos", packId))).toEqual(["pz-0000eeee.jpg"]);
   });
 });

@@ -1,5 +1,5 @@
 // Image picker, step 2 (#180): a local review page for the photos that
-// `npm run images:find` (#179) downloaded.
+// `npm run images:find` (#179) found.
 //
 //   npm run images:review                 then open http://127.0.0.1:4180
 //   npm run images:review -- --port 5000
@@ -24,11 +24,18 @@
 // The effect previews use the game's own effects (src/game/effects, #257),
 // served to the page as JavaScript, so they match what players see.
 //
+// Two-stage downloads (#327): the page shows each photo's ~1,280 px preview.
+// The full-size original is downloaded (once, src/images/originals.ts) when
+// the reviewer clicks "Full size", in the background when they approve a
+// photo, and at export for any still missing.
+//
 // Under "Also accept", each photo lists suggested alternates (#304, see
 // src/images/alternates.ts), unticked; ticking one adds it. They come from
-// Wikidata (the only request this server sends anywhere, one at a time,
-// cached in content/cache/), WordNet (local, after `npm run wordnet:install`)
-// and plural forms.
+// Wikidata (one request at a time, cached in content/cache/), WordNet (local,
+// after `npm run wordnet:install`) and plural forms.
+//
+// Those downloads and the Wikidata lookups are the only requests this server
+// sends anywhere, all through src/images/http.ts.
 //
 // Runs directly in Node 24 (type stripping), so imports keep their `.ts`.
 
@@ -41,7 +48,9 @@ import { parseArgs } from "node:util";
 import sharp from "sharp";
 
 import { createSuggester, fetchWithTimeout, parseSuggestionRequest, type Suggest } from "../src/images/alternates.ts";
-import { realSleep } from "../src/images/openverse.ts";
+import { createHttp, realSleep, type Http } from "../src/images/http.ts";
+import { readCandidates } from "../src/images/openverse.ts";
+import { createOriginals } from "../src/images/originals.ts";
 import {
   exportPack,
   FILE_PATTERN,
@@ -80,7 +89,9 @@ export function effectsModule(name: string): string | null {
 export type ServerOptions = {
   contentDir: string;
   port: number;
+  http?: Http; // tests pass their own, so they never reach the network
   suggest?: Suggest; // tests pass their own, so they never reach Wikidata
+  log?: (line: string) => void;
 };
 
 /** Each theme folder with its counts, and whether it's been exported. */
@@ -122,8 +133,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 }
 
 /** The request handler, exported for tests. */
-export function createHandler({ contentDir, port, suggest: suggestOption }: ServerOptions) {
+export function createHandler({ contentDir, port, http, suggest: suggestOption, log = (line) => console.log(line) }: ServerOptions) {
   const candidatesDir = join(contentDir, "candidates");
+  const originals = createOriginals(http ?? createHttp({ fetch, sleep: realSleep, log }));
   const suggest =
     suggestOption ??
     createSuggester({ cacheFile: join(contentDir, "cache", "alternates.json"), fetch: fetchWithTimeout, sleep: realSleep, wordnet: loadWordNet() });
@@ -165,19 +177,38 @@ export function createHandler({ contentDir, port, suggest: suggestOption }: Serv
         return send(res, 200, { ok: true, pack: draft });
       }
       if (req.method === "GET" && kind === "img" && item !== undefined && FILE_PATTERN.test(item) && extra === undefined) {
-        const key = `${theme}/${item}`;
+        // From the original once it's downloaded, else the preview images:find saved (#327).
+        const original = join(themeDir, item);
+        const savedPreview = readCandidates(themeDir).find((c) => c.file === item)?.preview;
+        const file = existsSync(original) ? original : savedPreview !== undefined ? join(themeDir, savedPreview) : null;
+        if (file === null || !existsSync(file)) return send(res, 404, { error: "no such photo" });
+        const key = `${theme}/${item}/${file === original ? "original" : "preview"}`;
         let preview = previews.get(key);
         if (preview === undefined) {
-          const file = join(themeDir, item);
-          if (!existsSync(file)) return send(res, 404, { error: "no such photo" });
           preview = await sharp(file).rotate().resize({ width: PREVIEW_WIDTH, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
           previews.set(key, preview);
         }
         return send(res, 200, preview, "image/jpeg");
       }
+      if (req.method === "GET" && kind === "full" && item !== undefined && FILE_PATTERN.test(item) && extra === undefined) {
+        const file = join(themeDir, item);
+        if (!existsSync(file)) return send(res, 404, { error: "the full-size photo isn't downloaded yet" });
+        return send(res, 200, readFileSync(file), item.endsWith(".png") ? "image/png" : item.endsWith(".webp") ? "image/webp" : "image/jpeg");
+      }
+      if (req.method === "POST" && kind === "api" && item !== undefined && extra === "original") {
+        const candidate = readCandidates(themeDir).find((c) => c.id === item);
+        if (candidate === undefined) return send(res, 404, { error: "no such candidate" });
+        const result = await originals.ensure(themeDir, candidate);
+        return send(res, 200, { ok: true, result, url: `/full/${theme}/${candidate.file}` });
+      }
       if (req.method === "PUT" && kind === "api" && item !== undefined && extra === undefined) {
         const review = parseReview(await readBody(req));
         saveReview(themeDir, item, review);
+        if (review.status === "approved") {
+          // Fetch the original in the background, so export doesn't wait for it (#327).
+          const candidate = readCandidates(themeDir).find((c) => c.id === item);
+          if (candidate !== undefined) originals.ensure(themeDir, candidate).catch((error: unknown) => log(error instanceof Error ? error.message : String(error)));
+        }
         return send(res, 200, { ok: true, review });
       }
       if (req.method === "POST" && kind === "api" && item === "suggestions" && extra === undefined) {
@@ -186,7 +217,7 @@ export function createHandler({ contentDir, port, suggest: suggestOption }: Serv
       }
       if (req.method === "POST" && kind === "api" && item === "export" && extra === undefined) {
         const request = parseExportRequest(await readBody(req));
-        const result = await exportPack(contentDir, themeDir, theme, request);
+        const result = await exportPack(contentDir, themeDir, theme, request, { fetchOriginal: (c) => originals.ensure(themeDir, c) });
         return send(res, 200, { ok: true, ...result, file: `content/${theme}.json`, exported: readExportedPack(contentDir, theme) });
       }
       return send(res, 404, { error: "not found" });
