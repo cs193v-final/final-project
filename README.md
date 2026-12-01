@@ -53,7 +53,7 @@ Stanford mode (#65) plays the one pack of kind `"stanford"`. Put it in a content
 
 **Making content: the image picker and Beat the AI (#56, #179, #180).** Only needed if you add puzzles. Everything these scripts write stays in the git-ignored `content/` folder (or outside the repo); each script's header comment has every option.
 1. `npm run clip:install` once: installs CLIP into `tools/clip/` (about 735 MB), separately from the app. Its first run downloads the model (about 610 MB) into `tools/clip/.cache/`.
-2. `npm run images:find -- --theme <theme> --answers "<answer>,<answer>"` downloads openly licensed candidate photos and their credits into `content/candidates/<theme>/`.
+2. `npm run images:find -- --theme <theme> --answers "<answer>,<answer>"` saves previews of openly licensed candidate photos, with their credits, into `content/candidates/<theme>/` (`--source nasa` searches NASA's library instead of Openverse). Full-size originals are downloaded later, when you approve or export a photo, or with `npm run images:fetch-approved -- --theme <theme>` (#327).
 3. `npm run images:review`, then open http://127.0.0.1:4180: pick each photo's effect and focus point, approve or reject it, and **Export pack** to `content/<theme>.json`.
 4. `npm run db:seed -- --dry-run`, then `npm run db:seed`, as above.
 5. `npm run db:solve-ai -- --dry-run`, then `npm run db:solve-ai`: CLIP plays every puzzle and stores the time it solved it in (`aiSolvedSeconds`, for Beat the AI). Without `--show-guesses` it prints only ids and times; with it, the output names answers, so don't paste it anywhere public.

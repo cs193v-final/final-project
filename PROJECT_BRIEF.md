@@ -1,30 +1,30 @@
-# Zoom Out: Project Brief
+# Squint: Project Brief
 
-> **Zoom Out** is a working title. The team picks the name by Nov 30 (#51), and the final UI pass applies it (#183).
+> **Squint** is the game's name (#51, #308), replacing the "Zoom Out" working title.
 > This brief is for every teammate and every teammate's coding agent. Read it before you start work.
-> Last updated: Nov 24, 2026 (final push plan, #178).
+> Last updated: Dec 1, 2026 (status, in the batched docs PR, #166). Final push plan: Nov 24 (#178).
 
 ## Status at a glance
 
-As of Tue Nov 24, 2026. **The final project is due 1 pm PT Wed Dec 3**, 24 hours before our presentation on Thu Dec 4. Feature PRs are open by end of Mon Dec 1 and merged by end of Tue Dec 2; Darian's batched docs PR merges last, by the morning of Dec 3. Everything left is in the **Final presentation** milestone.
+As of Mon Dec 1, 2026. **The final project is due 1 pm PT Wed Dec 3**, 24 hours before our presentation on Thu Dec 4. Feature PRs are open by end of Mon Dec 1 and merged by end of Tue Dec 2; Darian's batched docs PR merges last, by the morning of Dec 3. Everything left is in the **Final presentation** milestone.
 
 | Area | Status |
 |---|---|
-| Practice game | **Live.** Server-side games, so answers never reach the browser (#54); one image per zoom level (#57); answer feedback (#48); typo-tolerant guesses (#115); per-pack scoring in the database (#64). Puzzles start at 14× on an ambiguous detail (#117). |
-| Home and navigation | **Live** (#50): a mode picker and a way home from every screen. The leaderboard is still "Coming soon" text (#62). Making the daily the most prominent mode is #145, in the UI pass (#183). |
-| Accounts | **Live** (#53): sign up, log in, log out, with encrypted usernames (#84). Left: one address can still lock an account out (#151). |
-| Daily challenge | **Live, without shared content.** The intro, playing it (one game per player per day) and a result screen with a spoiler-free share, a countdown and per-image stats (#58). Content comes from the image picker (next row); the hand-picked content issues #55 and #59 are closed. User-test notes are in #175; their finding is #185. |
-| Image picker | **Not started.** Find and download openly licensed candidates (#179) and the shared CLIP module (#56), in parallel → a local review page and export (#180) → content: days 1–7 and the Stanford pack (#181), days 8–14 (#182). A person approves every image, and nothing it downloads is committed. Jacky loads the content into preview and production. |
-| Beat the AI | **Not started.** The `ai_solved_level` column and `PublicRound.aiSolvedLevel` exist, but nothing fills or shows them. Solver: #56. Badge and final summary: #66. |
-| Leaderboard | **Not started** (#62). Only the `LeaderboardEntry` proposal and an index on finished games. |
-| Streaks | **Logic merged** (#73, #81). The query and the display are #63; played days come from `games.daily_date` (migration `0005`). |
-| Stanford mode | **Not started** (#65): "Coming soon" on the home screen. Built against test content now; the real pack comes from #181. |
-| Name and look | **Not started.** The team picks the name by Nov 30 (#51). The look and usability fixes are #183, which closes #145, #147 and #51. |
-| Accessibility and usability | **Done for Checkpoint 2** (#49, #89): WCAG 2.2 AA checks in the e2e tests, shared controls. The account pages still have their own styles (#183). |
-| Tests and CI | Unit, component and Playwright e2e tests (full flow, daily, accessibility, contrast) run in CI. Left: each teammate's playthrough of the final build (#61), a flaky Back/Forward test (#170), and E2E as a required check plus CODEOWNERS (#184). |
-| Checkpoint 2 backend | **Done:** encryption and `ENCRYPTION.md` (#84), rate limits and the expired-row sweep (#85, #154), `COST-CONTROLS.md` (#86), `SECRETS.md` (#87, follow-ups open), security audit (#95, `SECURITY-AUDIT.md`). **Audit findings still open:** #151, #167, #152, #109, #110, #88 (Jacky's checkout and a `prepare` script), and the optional #165. |
-| Docs | Code-review rules (#176) are in PR #177. The `TECHNICAL.md` trim (#166) goes in Darian's batched docs PR. |
-| Custom lobbies (stretch) | **Not started** (#67, #68). The first thing cut. |
+| Practice game | **Live.** Timed rounds on the server (#255): 15 s per image, the photo hidden by one of eight reveal effects that clears by 12 s (#257); answers never reach the browser (#54); typo-tolerant guesses (#115); per-pack scoring in the database (#64). Loading the photo before Start round (#279) is in review (#314). |
+| Home and navigation | **Live** (#50): a mode picker with the daily most prominent (#145), How to play from the practice pack's scoring (#204), a way home from every screen, and our own 404 and error pages (#229). |
+| Accounts | **Live** (#53): sign up, log in, log out, change password and delete account (#234), with encrypted usernames (#84). One address can no longer lock an account out (#151). |
+| Daily challenge | **Live** (#58): the intro, 5 images, one game per player per day, and a result screen with a share text, a share image (#321), a countdown and per-image stats. Content for Dec 1–14 is approved and seeded on dev (#181, #182); Jacky loads preview and production (#223). |
+| Image picker | **Done** (#179, #180, #327): find, review and export, with previews first and full-size originals on approve. A person approves every image, and nothing it downloads is committed. Suggested alternate answers (#304) are in review (#325). |
+| Beat the AI | **Solver done:** CLIP watches each effect clear and stores `aiSolvedSeconds` (#194). Showing it on the round and counting it on the leaderboard by solve time is #278, in review (#312). |
+| Leaderboard | **Live** (#62): per day, the top 10 plus your own rank. Logged-in players' finished dailies only. |
+| Streaks | **Live** (#63): on the home screen and the daily result, for logged-in players. |
+| Stanford mode | **Live** (#65): one fixed pack, played like practice as often as you like. Its real pack comes from #181. |
+| Name and look | **Squint** (#51, #308), in the "Picture Island" look on every screen (#183, #291, #302). #183 stays open for the last fixes (#147). |
+| Accessibility and usability | WCAG 2.2 AA checks in the e2e tests (#49, #89), extended to the final pages (#309, for #233); an in-app Animations switch (#303). |
+| Tests and CI | Unit, component and Playwright e2e tests on a desktop and a phone (full flow, daily, Stanford, accounts, accessibility, contrast, security headers) run in CI, plus a smoke test for a deployed site (#223). Left: each teammate's playthrough of the final build (#61) and E2E as a required check (#184; CODEOWNERS are in, #200, #242). |
+| Checkpoint 2 backend | **Done:** encryption and `ENCRYPTION.md` (#84), rate limits and the expired-row sweep (#85, #154), `COST-CONTROLS.md` (#86), `SECRETS.md` (#87), security audit (#95, `SECURITY-AUDIT.md`). **Audit findings fixed since:** #151, #167, #109, #110. **Still open:** #152 (the CSP allows inline scripts), #88 (hooks on every checkout; `npm install` turns them on since #201) and the optional #165. The audit is re-run on the final build in #230. |
+| Docs | Code-review rules are in `AGENTS.md` (#177). `TECHNICAL.md` is trimmed to brief bullets in the batched docs PR (#166). Final deliverables: #271, #294, #226 (README) and #227 (presentation). |
+| Custom lobbies (stretch) | The backend is in review (#266, for #67); the create-a-round screen (#68) isn't started. |
 | Framework / language | **Chosen (#9):** Next.js 16 + React 19 + TypeScript, Tailwind CSS, Vitest. See `AGENTS.md` → Stack. |
 | Hosting + database | **Set up.** Vercel + Neon Postgres (dev / preview / prod), from #3. TLS is required on every connection (#75). See `README.md`. |
 | Secret-scanning hooks + CI | **Set up.** gitleaks hooks (#5) and GitHub Actions CI (#7), including the Playwright e2e tests (#45). Run `scripts/install-gitleaks.sh` after cloning. |
@@ -186,7 +186,8 @@ The three practice puzzles are in `src/puzzles/sample.json`, with images in `pub
 - `type RevealLevel = number`: an integer from `0` (tightest crop) to `zoomLevels.length - 1` (full image).
 - The viewer takes `puzzle.reveal` plus the current level and renders the crop. The viewer doesn't track score.
 - With the round logic (#23): **Zoom out** dispatches `{ type: "reveal" }`, and the viewer renders `game.round.revealLevel`. At `maxRevealLevel` the round rejects a reveal as `fully-revealed`.
-- In code: `ImageViewer` (#30) takes `puzzle`, `revealLevel` and `showFull` (show the whole image once the round is over). The crop math is framework-free in `src/game/crop.ts`. `ZoomOutButton` (#31) takes the round and an `onZoomOut` callback. When it can't zoom out, it's `aria-disabled` rather than `disabled`, so keyboard focus stays on it.
+- **Since the timed rounds (#254), no screen shows reveal levels:** #313 removed `ImageViewer` and `ZoomOutButton`, and the seed still cuts the levels. What follows is the zoom-out game's design.
+- In code (until #313): `ImageViewer` (#30) took `puzzle`, `revealLevel` and `showFull` (show the whole image once the round is over). The crop math is framework-free in `src/game/crop.ts`. `ZoomOutButton` (#31) takes the round and an `onZoomOut` callback. When it can't zoom out, it's `aria-disabled` rather than `disabled`, so keyboard focus stays on it.
 
 ### `GuessOutcome` and round states (owner: Jacky): in code since #22 and #23
 
