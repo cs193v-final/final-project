@@ -5,6 +5,7 @@ import { SPEED_TIERS } from "@/game/feedback";
 import type { TimedScoringConfig } from "@/game/types";
 import { fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
 import { resetSoundChoice, sounds } from "./sound";
+import { SoundToggle } from "./SoundToggle";
 import { TimedRound, type TimedRoundProps } from "./TimedRound";
 
 // Spec for the timed round's game feel (#283): streaks, speed badges, the
@@ -167,5 +168,18 @@ describe("Sound toggle", () => {
     resetSoundChoice();
     render(<TimedRound {...props()} />);
     expect(screen.getByRole("button", { name: "Sound" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("is left out with hideTopRow, and so is the streak, when the page shows both elsewhere (#328)", () => {
+    render(<TimedRound {...props({ hideTopRow: true, streak: 3 })} />);
+    expect(screen.queryByRole("button", { name: "Sound" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a row/u)).not.toBeInTheDocument();
+  });
+
+  it("compact, shows only the icon and is still named Sound (#328)", () => {
+    render(<SoundToggle compact />);
+    const button = screen.getByRole("button", { name: "Sound" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(within(button).getByText("Sound")).toHaveClass("sr-only");
   });
 });
