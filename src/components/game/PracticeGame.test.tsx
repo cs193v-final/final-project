@@ -97,6 +97,23 @@ async function setup(puzzles: readonly Puzzle[] = PUZZLES) {
   return { user, input, status, server, startRound };
 }
 
+describe("PracticeGame streak in the score row (#328)", () => {
+  it("shows from the second right answer in a row, as soon as it's right", async () => {
+    const { user, input, startRound } = await setup();
+    await startRound();
+    await user.type(input(), "golden gate{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Next image" }));
+    expect(document.querySelector("[data-streak]")).toBeNull(); // 1 isn't a streak
+    await startRound();
+    expect(document.querySelector("[data-streak]")).toBeNull();
+    await user.type(input(), "big ben{Enter}");
+    await screen.findByRole("button", { name: "See results" });
+    const chips = document.querySelectorAll("[data-streak]");
+    expect(chips).toHaveLength(1); // here only, not on the round screen too
+    expect(chips[0]).toHaveTextContent("2 in a row");
+  });
+});
+
 describe("PracticeGame start and resume (#54)", () => {
   it("starts a server game on load and puts its id in the URL", async () => {
     const { server } = await setup();

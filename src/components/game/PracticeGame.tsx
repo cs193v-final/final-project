@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { correctStreak } from "@/game/feedback";
+import { correctStreak, STREAK_SHOWN_FROM } from "@/game/feedback";
 import type { GameError, GameResult } from "@/game/game-result";
 import type { GameAction, GameView } from "@/game/types";
 import { FinalScore } from "./FinalScore";
@@ -9,7 +9,7 @@ import { ScoreHeader } from "./LiveScore";
 import { finalScoreLabels, learnAnswer, type KnownAnswers } from "./practice";
 import { unlockAudio } from "./sound";
 import { SoundToggle } from "./SoundToggle";
-import { TimedRound } from "./TimedRound";
+import { StreakChip, TimedRound } from "./TimedRound";
 import { Button, ButtonLink } from "../ui/controls";
 
 export type PracticeGameProps = {
@@ -294,6 +294,9 @@ export function PracticeGame({
   const roundResult = over ? view.results[round.position - 1] : undefined;
   const lastWrongGuess = view.lastOutcome?.kind === "incorrect" ? view.lastOutcome.normalizedGuess : undefined;
 
+  // Rounds guessed in a row, this one included once it's over. A time-out ends it.
+  const streak = correctStreak(view.results.map((r) => r.outcome));
+
   return (
     // data-game-round: a round is on screen, so the page fits the window (globals.css, #328).
     <div data-game-round className="flex min-h-0 w-full flex-col items-center gap-3" aria-busy={pending}>
@@ -304,10 +307,15 @@ export function PracticeGame({
           total={view.total}
           outcomes={view.results.map((r) => r.outcome)}
         />
-        {/* Here rather than in its own row on the round screen, and icon-only, so the round fits the window (#328). */}
-        <SoundToggle compact />
+        {/* Here rather than in their own row on the round screen, and compact, so the round fits the window (#328). */}
+        <div className="flex items-center gap-1">
+          {streak >= STREAK_SHOWN_FROM ? <StreakChip key={streak} count={streak} compact /> : null}
+          <SoundToggle compact />
+        </div>
       </div>
 
+      {/* Above the round: on a tiny window the round is taller than its box, and would cover it. */}
+      {alert}
       {/* key: each image gets a fresh round screen, so its clock, input and sounds start over. */}
       <TimedRound
         key={round.position}
@@ -330,13 +338,12 @@ export function PracticeGame({
         pending={pending}
         // The first round's ready screen lists the rules (#282): a player can land here straight from a share link.
         showRules={round.position === 1}
-        hideSoundToggle
+        hideTopRow
         onStart={() => void send({ type: "start" })}
         onGuess={(guess) => void send({ type: "guess", guess })}
         onNext={() => void send({ type: "next" })}
         onTimeUp={() => void refresh()}
       />
-      {alert}
     </div>
   );
 }

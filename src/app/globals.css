@@ -385,7 +385,8 @@ body {
 /* A round on screen fits the window (#328), so Home, the photo, the clock and
    the guess box are all in view without scrolling. The page is the window's
    height, each box down to the photo can shrink, and the photo gives up the
-   room (TimedRound's PhotoFit). Only on windows at least 560px tall: on a
+   room down to its floor, below which the page scrolls (TimedRound's
+   ROUND_GRID). Only on windows at least 560px tall: on a
    shorter one (a phone held sideways) the photo would get too small, so the
    page scrolls as usual. The page title stays for screen readers; the
    prototype notice comes back on the intro and the results. */
@@ -399,7 +400,7 @@ body {
   }
   main:has(> [data-game-round]) {
     padding-top: 0.75rem;
-    padding-bottom: 0.75rem;
+    padding-bottom: 0.25rem; /* the round has the rest, so it's there when the page scrolls too */
     gap: 0.75rem;
   }
   main:has(> [data-game-round]) > [data-prototype-notice] {

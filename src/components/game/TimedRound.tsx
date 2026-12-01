@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { speedLabel, speedTier, STREAK_SHOWN_FROM, type SpeedTier } from "@/game/feedback";
 import { howToPlay } from "@/game/how-to-play";
 import { formatPoints, formatSeconds, readClock, secondsNow, steppedProgress, type ClockReading } from "@/game/round-clock";
@@ -60,11 +60,10 @@ export type TimedRoundProps = {
   /** A move is on its way to the server: buttons are marked disabled and ignored. */
   pending?: boolean;
   /**
-   * Leave out the Sound switch: the page shows it elsewhere (the game's score
-   * row, so the round fits the window, #328). Then the top row only shows for
-   * a streak.
+   * Leave out the top row (the streak and the Sound switch): the page shows
+   * both elsewhere (the game's score row, so the round fits the window, #328).
    */
-  hideSoundToggle?: boolean;
+  hideTopRow?: boolean;
   /**
    * Lists the rules on the ready screen (#282): the same lines as the home
    * page's How to play, from `scoring`. For the game's first round, since a
@@ -136,7 +135,7 @@ export function TimedRound({
   streak = 0,
   pending = false,
   showRules = false,
-  hideSoundToggle = false,
+  hideTopRow = false,
   onStart,
   onGuess,
   onNext,
@@ -173,21 +172,23 @@ export function TimedRound({
   const rulesId = useId();
 
   return (
-    // min-h-0 down to the photo: while a round is on screen the page fits the window
-    // (globals.css, #328), and these boxes shrink so the photo gives up the room.
-    <div className="relative flex min-h-0 w-full max-w-md flex-col items-center gap-4">
-      {hideSoundToggle && streakNow < STREAK_SHOWN_FROM ? null : (
+    // While a round is on screen the page fits the window (globals.css, #328): these boxes
+    // shrink and the photo gives up the room. The photo is a grid row between PHOTO_FLOOR and
+    // full size, so below the floor nothing shrinks or overlaps and the page scrolls instead.
+    <div className="relative flex min-h-0 w-full max-w-md flex-col items-center gap-4 [container-type:inline-size]">
+      {hideTopRow ? null : (
         <div className="flex min-h-10 w-full items-center justify-between gap-2">
           {streakNow >= STREAK_SHOWN_FROM ? <StreakChip count={streakNow} /> : <span />}
-          {hideSoundToggle ? null : <SoundToggle />}
+          <SoundToggle />
         </div>
       )}
 
+      <div data-round-grid className={ROUND_GRID}>
       {/* The "monitor" (#183): the photo in a deep-plum frame, with the score and clock on it. */}
       <div
         data-monitor
         data-phase={phase}
-        className={`${MONITOR} flex min-h-0 flex-col`}
+        className={`${MONITOR} row-span-3 grid grid-rows-subgrid`}
       >
         {/* The instrument rows stay in every phase, so the monitor never changes height (#183). */}
         {phase === "playing" ? (
@@ -222,6 +223,7 @@ export function TimedRound({
           wrongGuesses={wrongGuesses}
           wonPoints={justWon && result ? result.points : null}
         />
+        <div className="row-start-3">
         {phase === "playing" ? (
           <TimerBar clock={clock} scoring={scoring} />
         ) : (
@@ -231,7 +233,9 @@ export function TimedRound({
             clearing={phase !== "timedOut" && (result?.seconds ?? 0) < scoring.revealSeconds}
           />
         )}
+        </div>
       </div>
+      <div className="flex w-full flex-col items-center gap-4 pt-4 pb-2">
       {justWon ? <Confetti /> : null}
 
       {phase === "ready" ? (
@@ -283,6 +287,8 @@ export function TimedRound({
           onNext={onNext}
         />
       )}
+      </div>
+      </div>
     </div>
   );
 }
@@ -342,11 +348,18 @@ function useRoundSounds({
 const URGENT_SECONDS = 5;
 
 /** "🔥 3 in a row": rounds guessed in a row, counting this one once it's right (#283). */
-function StreakChip({ count }: { count: number }) {
+/** `compact`: the flame and the number, where room is short (the game's score row, #328). Still reads "3 in a row". */
+export function StreakChip({ count, compact = false }: { count: number; compact?: boolean }) {
   return (
     <p data-streak className={chipClass("flash", "badge-pop")}>
       <LineIcon d={FLAME} />
-      {count} in a row
+      {compact ? (
+        <>
+          {count} <span className="sr-only">in a row</span>
+        </>
+      ) : (
+        `${count} in a row`
+      )}
     </p>
   );
 }
@@ -572,9 +585,8 @@ function PhotoStage({
   // A flash still running when the round ends would tint the "Correct!" photo.
   const flashOn = flashing && phase === "playing";
 
-  // The frame stays 4:3 and as large as its box allows (#328): full width
-  // normally, narrower when a short window makes the box shorter than 4:3.
-  const frame = MONITOR_FRAME.replace("w-full", "w-[min(100cqw,calc(100cqh*4/3))]");
+  // 4:3 and as large as its box allows: narrower when a short window makes the box shorter than 4:3.
+  const frame = `${MONITOR_FRAME} max-w-[calc(100cqh*4/3)]`;
 
   if (imageSrc === null || phase === "ready") {
     return (
@@ -629,21 +641,22 @@ function PhotoStage({
 }
 
 /**
- * The photo's box in the monitor (#328): 4:3 at the monitor's full width, but
- * it shrinks when the page (fitted to the window during a round) has less
- * height. A size container, so the frame inside sizes itself to the box with
- * cq units and never spills over what's below. On a window too short to fit
- * a round, the page doesn't fit it (globals.css) and the box stays 4:3.
+ * The round's rows (#328): the monitor's three (readout, photo, time), then
+ * the controls. The photo's row is full size (4:3 at the monitor's width, whose
+ * padding and border are 18px), or less when the page is fitted to a shorter
+ * window, down to 7.75rem (124px); then the page is taller than the window and scrolls.
  */
-function PhotoFit({ children }: { children: React.ReactNode }) {
+const ROUND_GRID =
+  "grid min-h-0 w-full grid-cols-1 content-start grid-rows-[auto_minmax(7.75rem,calc((100cqw-18px)*0.75))_auto_auto]";
+
+/** The photo's row in the monitor: a size container, so the frame inside sizes itself to it with cq units. */
+function PhotoFit({ children }: { children: ReactNode }) {
   return (
-    <div data-photo-fit className="flex aspect-[4/3] min-h-0 w-full shrink items-center justify-center [container-type:size]">
+    <div data-photo-fit className="row-start-2 flex h-full w-full items-center justify-center [container-type:size]">
       {children}
     </div>
   );
 }
-
-
 
 function GuessForm({
   disabled,

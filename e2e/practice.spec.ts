@@ -403,6 +403,40 @@ test.describe("a round fits the window, so Home is always in view (#328)", () =>
     await expect(page.getByRole("img", { name: "The photo, fully clear" })).toBeInViewport({ ratio: 1 });
   });
 
+  // The worst case: a streak and a speed badge, with the photo revealed (review of #330).
+  for (const [width, height] of [[390, 664], [360, 600], [320, 568]] as const) {
+    test(`the photo keeps a minimum size through a streak, and never covers what's under it, at ${width}×${height}`, async ({ page }) => {
+      test.skip(count < 3, "needs a streak");
+      await page.setViewportSize({ width, height });
+      await page.goto("/play");
+      const sizes: number[] = [];
+      const check = async (photo: ReturnType<Page["getByRole"]>, under: ReturnType<Page["locator"]>) => {
+        await expect(photo).toBeVisible();
+        const p = (await photo.boundingBox())!;
+        const u = (await under.boundingBox())!;
+        expect(p.height).toBeGreaterThanOrEqual(120);
+        expect(p.width / p.height).toBeCloseTo(4 / 3, 1);
+        expect(p.y + p.height).toBeLessThanOrEqual(u.y);
+        return p.height;
+      };
+      for (let i = 0; i < 3; i++) {
+        await startRound(page);
+        sizes.push(await check(hiddenPhoto(page), page.getByRole("region", { name: "Your guess" })));
+        await guess(page, puzzleAt(i).answer);
+        const result = page.getByRole("region", { name: "Round result" });
+        await check(page.getByRole("img", { name: "The photo, fully clear" }), result);
+        // Whatever fits or scrolls, the way on can be reached.
+        const next = result.getByRole("button", { name: i === 2 ? "See results" : "Next image" });
+        await next.scrollIntoViewIfNeeded();
+        await expect(next).toBeInViewport({ ratio: 1 });
+        if (i > 0) await expect(page.getByText(`${i + 1} in a row`)).toBeVisible();
+        if (i < 2) await next.click();
+      }
+      // The streak doesn't take room from the photo: every round's is the same size.
+      expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+    });
+  }
+
   test("a window too short to fit a round (a phone held sideways) scrolls as usual instead", async ({ page }) => {
     await page.setViewportSize({ width: 740, height: 390 });
     await page.goto("/play");

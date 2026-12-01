@@ -170,12 +170,10 @@ describe("Sound toggle", () => {
     expect(screen.getByRole("button", { name: "Sound" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("is left out with hideSoundToggle, when the page shows it elsewhere (#328); a streak still shows", () => {
-    const { rerender } = render(<TimedRound {...props({ hideSoundToggle: true })} />);
+  it("is left out with hideTopRow, and so is the streak, when the page shows both elsewhere (#328)", () => {
+    render(<TimedRound {...props({ hideTopRow: true, streak: 3 })} />);
     expect(screen.queryByRole("button", { name: "Sound" })).not.toBeInTheDocument();
-    rerender(<TimedRound {...props({ hideSoundToggle: true, streak: 3 })} />);
-    expect(screen.getByText("3 in a row")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sound" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a row/u)).not.toBeInTheDocument();
   });
 
   it("compact, shows only the icon and is still named Sound (#328)", () => {
