@@ -24,7 +24,7 @@ export type PracticeGameProps = {
   /** Whether the final score offers Play again. The daily (#58) is one game per day: false, with `afterFinish`. */
   replay?: boolean;
   afterFinish?: ReactNode | ((view: GameView) => ReactNode);
-  /** The final score's heading. Default: "Practice complete". Stanford mode (#65): "Stanford complete". */
+  /** The final score's heading. Default: "Practice complete". Stanford mode (#65): "Stanford complete"; the daily: "Daily complete" (#335). */
   finishedTitle?: string;
   /**
    * For a mode that can't start over (the daily, one game per day): what to

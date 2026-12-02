@@ -101,6 +101,8 @@ describe("DailyPlay", () => {
     }
 
     expect(await screen.findByText(/That's today's challenge\./u)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Daily complete" })).toBeInTheDocument();
+    expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Play again" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Share result" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
