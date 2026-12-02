@@ -111,7 +111,8 @@ Rotate:
 
 Rotate:
 
-- run the script again with a new password, or delete the test account.
+- Log in as that test user and change the password on the /account page
+- Alternatively, delete the account and run the script again with the new password
 
 ## 7. If a real secret leaks
 
