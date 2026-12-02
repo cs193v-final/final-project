@@ -1,10 +1,54 @@
-# Final Project
+# Squint
 
-CS193V final project: **Squint**, a daily image-guessing game.
+**Guess the picture. The less you see, the more you score.** Squint is a daily image-guessing game, our CS193V final project.
 
-**Live site:** https://final-project-theta-hazel.vercel.app. Setup steps are under [Running your own copy](#running-your-own-copy).
+**Play it:** https://final-project-theta-hazel.vercel.app
 
-**New to the project?** Read [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for what we're building, who owns what, and how the pieces fit together. Coding agents: see [AGENTS.md](AGENTS.md).
+<p align="center">
+  <img src="docs/screenshots/home.webp" width="240" alt="The home screen: the Squint title, a camera on a floating island, and the daily challenge with a Play today's button, then Stanford and Practice.">
+  <img src="docs/screenshots/round.webp" width="240" alt="A round four seconds in: the photo hidden behind a thermal-camera effect, 4,716 points if you guess now, 12 seconds left, and the line The AI got this at 11.5 s. Can you beat it?">
+  <img src="docs/screenshots/final.webp" width="240" alt="The final score: Practice complete, 20102 out of 30000, Sharp!, You beat the AI on 3 of 3, and each photo's points and time.">
+</p>
+
+<sub>Practice mode on a phone. The photo in the middle round is a giraffe by Luca Galuzzi, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Giraffe_Ithala_KZN_South_Africa_Luca_Galuzzi_2004.JPG) (CC BY-SA 2.5), under the thermal effect.</sub>
+
+## How it plays
+
+Press **Start round**: the photo appears behind an effect (pixelate, spotlight, thermal camera, swirl, zoom, tiles, kaleidoscope or shards) and clears up as the clock runs. Type what you think it is. A correct guess right away scores 10,000 points, and the score drops the longer you take. At 12 seconds the photo is clear and a correct guess still scores 100. At 15 seconds the round ends with 0. Wrong guesses cost nothing.
+
+The server checks every guess and keeps the score, and the answer only reaches the browser once the round is over.
+
+## Modes
+
+- **Daily challenge** (`/daily`): five photos from one theme, the same for everyone, one game a day. A new one starts at midnight Pacific. Share your result as spoiler-free text or as an image card.
+- **Stanford** (`/stanford`): campus spots, flags and mascots. Play as often as you like.
+- **Practice** (`/play`): three sample photos. Play as often as you like.
+- **Beat the AI** (every mode): an open-source image model (CLIP) watched each photo clear up ahead of time, frame by frame. The round shows when it named the photo ("The AI got this at 11.5 s. Can you beat it?"), and the final score counts how many you beat it on.
+- **Leaderboard** (`/leaderboard`): today's daily, the top 10 plus your own rank, with how many photos each player beat the AI on. Log in to see it.
+- **Streaks:** how many days in a row you've played the daily, on the home screen and the daily result, once you're logged in.
+- **Accounts** (`/register`, `/login`, `/account`): a username and a password. You can change your password or delete your account. Usernames are stored encrypted.
+
+Every photo is openly licensed and credited, on its round and on `/credits` once it's been played. A person approved each one in our image picker. The game works with a keyboard and has a sound switch and an Animations switch, and it follows your system's Reduce motion setting.
+
+## Team
+
+| Who | What they owned |
+|---|---|
+| Darian (`darian07-o`) | The first six reveal effects and drawing them on the round screen; CLIP and Beat the AI (the solver, the target on each round, the count on the final score and the leaderboard); loading the photo before the clock starts; home and navigation; answer feedback; error pages; the security audit; the project brief |
+| Joseph (`Joseph-G-McD`) | Puzzle packs and the seed script; the daily challenge (intro, play, result and share); the image picker (find, download, review page and export); the kaleidoscope and shards effects, and the thermal effect's final look; the photo credits page; `ENCRYPTION.md` |
+| Ethan (`ethanyng`) | Accounts and encryption; scoring and the timed round screen (timer, live score, sounds, streak and speed badges); the leaderboard; the name and the Picture Island look; accessibility; the end-to-end tests; the daily's image card |
+| Jacky (`Hombobow`) | The database, its schema and migrations; server-side games and timed scoring on the server; rate limits; streaks; Stanford mode; CI, the secret-scanning hooks, Vercel and Neon, and deploys; `COST-CONTROLS.md` and `SECRETS.md` |
+
+## Docs
+
+- [PROJECT_BRIEF.md](PROJECT_BRIEF.md): what we built, who owns what, and how the pieces fit together.
+- [TECHNICAL.md](TECHNICAL.md): architecture, tools and services.
+- [SECRETS.md](SECRETS.md): every secret, where it lives and how to rotate it.
+- [ENCRYPTION.md](ENCRYPTION.md): what we encrypt and how.
+- [COST-CONTROLS.md](COST-CONTROLS.md): the services we use (all on free plans), their limits, and our rate limits.
+- [SECURITY-AUDIT.md](SECURITY-AUDIT.md): the security audit and what we fixed.
+- [`user-tests/`](user-tests/): notes from our user tests, one file per feature.
+- [AGENTS.md](AGENTS.md): rules for coding agents.
 
 ## Running your own copy
 
