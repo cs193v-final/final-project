@@ -465,3 +465,34 @@ describe("the monitor keeps its shape (#183)", () => {
     expect(fill.style.width).toBe("");
   });
 });
+
+describe("Beat the AI (#278)", () => {
+  it("shows the AI's time as a target from Start round on, and keeps it while the clock runs", () => {
+    const { rerender } = render(<TimedRound {...props({ phase: "ready", imageSrc: null, aiSolvedSeconds: 6.5 })} />);
+    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+    rerender(<TimedRound {...props({ aiSolvedSeconds: 6.5 })} />);
+    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+  });
+
+  it("says how you did in the round's result once it's over", () => {
+    const { rerender } = render(
+      <TimedRound {...props({ phase: "correct", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 6_212, seconds: 4.2 } })} />,
+    );
+    const result = () => screen.getByRole("region", { name: "Round result" });
+    expect(within(result()).getByText("You beat the AI! It needed 6.5 s.")).toBeInTheDocument();
+    expect(screen.queryByText(/Can you beat it/)).not.toBeInTheDocument();
+
+    rerender(<TimedRound {...props({ phase: "correct", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 100, seconds: 9 } })} />);
+    expect(within(result()).getByText("The AI was faster, at 6.5 s.")).toBeInTheDocument();
+
+    rerender(<TimedRound {...props({ phase: "timedOut", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 0, seconds: 30 } })} />);
+    expect(within(result()).getByText("The AI got it at 6.5 s.")).toBeInTheDocument();
+  });
+
+  it("shows nothing about the AI when it has no result for the photo", () => {
+    const { rerender } = render(<TimedRound {...props({ aiSolvedSeconds: null })} />);
+    expect(screen.queryByText(/the AI/)).not.toBeInTheDocument();
+    rerender(<TimedRound {...props({ phase: "correct", result: { answer: "giraffe", points: 6_212, seconds: 4.2 } })} />);
+    expect(screen.queryByText(/the AI/)).not.toBeInTheDocument();
+  });
+});

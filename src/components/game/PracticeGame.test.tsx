@@ -395,6 +395,38 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+describe("PracticeGame Beat the AI (#278)", () => {
+  const withAi = [{ ...PUZZLES[0]!, aiSolvedSeconds: 6.5 }, PUZZLES[1]!];
+
+  it("shows the AI's time as a target, then how you did, and counts it on the final score", async () => {
+    const { user, input, server, startRound } = await setup(withAi);
+    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+    await startRound();
+    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+    server.clock.advance(START_GRACE_SECONDS + 4.2);
+    await user.type(input(), "golden gate{Enter}");
+    expect(await screen.findByText("You beat the AI! It needed 6.5 s.")).toBeInTheDocument();
+    expect(screen.queryByText(/Can you beat it/)).not.toBeInTheDocument();
+
+    // Image 2 has no AI result: nothing about the AI, and it isn't counted.
+    await user.click(screen.getByRole("button", { name: "Next image" }));
+    await startRound();
+    expect(screen.queryByText(/the AI/)).not.toBeInTheDocument();
+    server.clock.advance(31);
+    await user.type(input(), "big ben{Enter}");
+    await user.click(await screen.findByRole("button", { name: "See results" }));
+    expect(await screen.findByText("You beat the AI on 1 of the 1 image it played.")).toBeInTheDocument();
+  });
+
+  it("says the AI was faster when it was", async () => {
+    const { user, input, server, startRound } = await setup(withAi);
+    await startRound();
+    server.clock.advance(START_GRACE_SECONDS + 9);
+    await user.type(input(), "golden gate{Enter}");
+    expect(await screen.findByText("The AI was faster, at 6.5 s.")).toBeInTheDocument();
+  });
+});
+
 describe("PracticeGame rules on the first round's ready screen (#282)", () => {
   it("lists How to play from the game's scoring before image 1, and not again before image 2", async () => {
     const { user, input, startRound } = await setup();

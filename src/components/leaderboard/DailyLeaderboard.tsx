@@ -73,6 +73,10 @@ export function DailyLeaderboard({ board }: DailyLeaderboardProps) {
                   <th scope="col" className={`${TH} pr-4`}>
                     Player
                   </th>
+                  {/* Beat the AI (#278): photos guessed faster than the AI solver. */}
+                  <th scope="col" className={`${TH} pr-4 text-right whitespace-nowrap`}>
+                    Beat AI
+                  </th>
                   <th scope="col" className={`${TH} text-right`}>
                     Score
                   </th>
@@ -98,6 +102,9 @@ export function DailyLeaderboard({ board }: DailyLeaderboardProps) {
                       <td className="py-2 pr-4 break-all">
                         {entry.username}
                         {mine ? " (you)" : null}
+                      </td>
+                      <td data-beat-ai className="py-2 pr-4 text-right font-mono tabular-nums">
+                        {entry.beatAiCount}
                       </td>
                       <td className="py-2 pr-1 text-right font-mono font-bold tabular-nums">{entry.score}</td>
                     </tr>

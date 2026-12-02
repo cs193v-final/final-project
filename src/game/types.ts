@@ -165,7 +165,7 @@ export type GameAction =
   | { type: "next" };
 
 /**
- * Owner: Jacky (`aiSolvedLevel`: Darian). PROPOSAL (#54; timed rounds, #255).
+ * Owner: Jacky (`aiSolvedSeconds`: Darian). PROPOSAL (#54; timed rounds, #255).
  * Everything the browser may see about the current puzzle. No answer until
  * the round is over. The photo's URL is sent from `ready` on, so the browser
  * can load it before the clock starts (#279); the ready screen never shows it.
@@ -197,7 +197,13 @@ export type PublicRound = {
   seed: string;
   focus: { x: number; y: number }; // `Puzzle.reveal.focus`: where zoom, spotlight and swirl centre
   wrongGuesses: number; // counted, but they cost nothing
-  aiSolvedLevel: RevealLevel | null; // Darian (Beat the AI, #56); TODO(#257): switch to `Puzzle.aiSolvedSeconds` (merged in #194)
+  /**
+   * Darian (Beat the AI by solve time, #278): `Puzzle.aiSolvedSeconds`, the
+   * time the AI solver first got this photo, watching the same effect. Sent in
+   * every state, as a target to beat; it's a time, never the answer. Null = the
+   * AI never got it, or the solver hasn't run on it (lobby photos never have one).
+   */
+  aiSolvedSeconds: number | null;
   answer?: string; // only once the round is over (correct or timedOut)
   credit?: Puzzle["credit"]; // only once the round is over
 };
@@ -227,18 +233,18 @@ export type GameView = {
    */
   answers?: string[];
   /**
-   * Darian (Beat the AI, #66): once the whole game is finished, how many
-   * images the player beat the AI on. Not sent with timed rounds (#255) until
-   * it compares solve times (#257).
+   * Darian (Beat the AI, #66, by solve time #278): once the whole game is
+   * finished, how many photos the player beat the AI on. Counted on the
+   * server, so the browser never decides it.
    */
   beatAi?: BeatAiSummary;
 };
 
 /**
- * Owner: Darian. PROPOSAL (#66). A finished game against the AI: images the
- * player got right at an earlier view than the AI did, of the images the AI
- * has a result for (`aiSolvedLevel` not null). The rule is `aiVerdict` in
- * `beat-ai.ts`.
+ * Owner: Darian. PROPOSAL (#66, by solve time #278). A finished game against
+ * the AI: photos the player got right in less time than the AI did, of the
+ * photos the AI has a result for (`aiSolvedSeconds` not null). The rule is
+ * `aiVerdict` in `beat-ai.ts`.
  */
 export type BeatAiSummary = { beaten: number; played: number };
 

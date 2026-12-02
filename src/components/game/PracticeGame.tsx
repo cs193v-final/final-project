@@ -333,6 +333,8 @@ export function PracticeGame({
             ? { answer: round.answer, points: roundResult.points, seconds: roundResult.seconds, credit: round.credit }
             : undefined
         }
+        // Beat the AI (#278): the AI's time as a target, then how the player did.
+        aiSolvedSeconds={round.aiSolvedSeconds}
         isLastRound={round.position === round.puzzleCount}
         streak={correctStreak(view.results.slice(0, round.position - 1).map((r) => r.outcome))}
         pending={pending}

@@ -8,8 +8,8 @@ import type { LeaderboardEntry } from "@/game/types";
 
 import { DailyLeaderboard, type DailyLeaderboardProps } from "./DailyLeaderboard";
 
-const entry = (rank: number, username: string, score: number): LeaderboardEntry => ({ rank, username, score, beatAiCount: 0 });
-const TOP = [entry(1, "Bob", 200), entry(2, "Alice", 180), entry(2, "cara_99", 180), entry(4, "Dan", 0)];
+const entry = (rank: number, username: string, score: number, beatAiCount = 0): LeaderboardEntry => ({ rank, username, score, beatAiCount });
+const TOP = [entry(1, "Bob", 200, 2), entry(2, "Alice", 180, 1), entry(2, "cara_99", 180), entry(4, "Dan", 0)];
 const board = (over: Partial<DailyLeaderboardProps["board"]> = {}): DailyLeaderboardProps["board"] => ({
   date: "2026-11-17",
   top: TOP,
@@ -24,15 +24,15 @@ const you = (e: LeaderboardEntry, players: number) => ({ entry: e, players });
 const rows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1); // minus the header row
 
 describe("DailyLeaderboard", () => {
-  it("lists the top players with rank, name and score, in order, in a captioned table", () => {
+  it("lists the top players with rank, name, photos they beat the AI on (#278) and score, in order, in a captioned table", () => {
     render(<DailyLeaderboard board={board()} />);
     const table = screen.getByRole("table", { name: /today's daily/i });
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Rank", "Player", "Score"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Rank", "Player", "Beat AI", "Score"]);
     expect(rows().map((r) => within(r).getAllByRole("cell").map((c) => c.textContent))).toEqual([
-      ["1", "Bob", "200"],
-      ["2", "Alice", "180"],
-      ["2", "cara_99", "180"],
-      ["4", "Dan", "0"],
+      ["1", "Bob", "2", "200"],
+      ["2", "Alice", "1", "180"],
+      ["2", "cara_99", "0", "180"],
+      ["4", "Dan", "0", "0"],
     ]);
   });
 

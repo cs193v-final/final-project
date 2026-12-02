@@ -128,7 +128,7 @@ describe("startGame", () => {
         seed: "p1",
         focus: puzzles[0]!.reveal.focus,
         wrongGuesses: 0,
-        aiSolvedLevel: puzzles[0]!.aiSolvedLevel,
+        aiSolvedSeconds: puzzles[0]!.aiSolvedSeconds ?? null,
       },
       results: [],
       total: 0,
@@ -399,7 +399,8 @@ describe("a full game played through", () => {
     ]);
     expect(view.total).toBe(scoreAt(2, CONFIG) + 100);
     expect(view.answers).toEqual(puzzles.map((p) => p.answer));
-    expect(view).not.toHaveProperty("beatAi"); // until it compares solve times (#257)
+    // Beat the AI is counted from the sample's solve times (#278); the rule is tested below.
+    expect(view.beatAi?.played).toBe(puzzles.filter((p) => p.aiSolvedSeconds !== undefined).length);
     expect(await getGame(deps, view.gameId, ALICE)).toEqual(view);
   });
 });
@@ -470,12 +471,68 @@ describe("effect and focus point (#255, #258)", () => {
   });
 });
 
-describe("aiSolvedLevel (#56)", () => {
-  it("passes on the level the AI solved the puzzle at, and nothing else about the AI", async () => {
-    const puzzles = OPAQUE_SAMPLES.map((p, i) => ({ ...p, aiSolvedLevel: i === 0 ? 2 : null }));
-    const { deps, pack } = setup(puzzles);
-    const view = await startGame(deps, pack, ALICE, CONFIG);
-    expect(view.round?.aiSolvedLevel).toBe(2);
+describe("Beat the AI by solve time (#278)", () => {
+  /** The samples with these AI solve times (undefined: no AI result), so the tests don't follow the solver's output. */
+  function withAiTimes(times: (number | undefined)[]): Puzzle[] {
+    return OPAQUE_SAMPLES.map((p, i) => {
+      const puzzle: Puzzle = { ...p };
+      delete puzzle.aiSolvedSeconds;
+      const seconds = times[i];
+      return seconds === undefined ? puzzle : { ...puzzle, aiSolvedSeconds: seconds };
+    });
+  }
+
+  it("sends the AI's solve time in every state of the round, null without one, and nothing else about the AI", async () => {
+    const puzzles = withAiTimes([6.5, undefined, 4]);
+    const { deps, pack, clock } = setup(puzzles);
+    let view = await startGame(deps, pack, ALICE, CONFIG);
+    expect(view.round).toMatchObject({ state: "ready", aiSolvedSeconds: 6.5 });
+    view = await play(deps, view, { type: "start" });
+    expect(view.round).toMatchObject({ state: "playing", aiSolvedSeconds: 6.5 });
+    expectNoAnswers(view, puzzles);
+    clock.at(2);
+    view = await play(deps, view, { type: "guess", guess: puzzles[0]!.answer });
+    expect(view.round).toMatchObject({ state: "correct", aiSolvedSeconds: 6.5 });
+    view = await play(deps, view, { type: "next" });
+    expect(view.round).toMatchObject({ state: "ready", aiSolvedSeconds: null });
+
+    const json = JSON.stringify(view);
+    expect(json).not.toMatch(/aiSolvedLevel/);
+    // Not sent until the whole game is finished.
+    expect(view).not.toHaveProperty("beatAi");
+  });
+
+  it("counts the photos beaten once the game is finished, by the server's times", async () => {
+    // Beaten (2 s against 6.5 s), a tie (3.04 s reads 3.0 s, like the AI's 3 s), no AI result.
+    const puzzles = withAiTimes([6.5, 3, undefined]);
+    const { deps, pack, clock } = setup(puzzles);
+    let view = await startGame(deps, pack, ALICE, CONFIG);
+    for (const [i, seconds] of [2, 3.04, 1].entries()) {
+      view = await play(deps, view, { type: "start" });
+      clock.advance(seconds + START_GRACE_SECONDS);
+      view = await play(deps, view, { type: "guess", guess: puzzles[i]!.answer });
+      expect(view).not.toHaveProperty("beatAi");
+      view = await play(deps, view, { type: "next" });
+    }
+    expect(view.finished).toBe(true);
+    expect(view.results.map((r) => r.seconds)).toEqual([2, 3.04, 1]);
+    expect(view.beatAi).toEqual({ beaten: 1, played: 2 });
+    // The same count when the finished game is loaded again.
+    expect((await getGame(deps, view.gameId, ALICE)).beatAi).toEqual({ beaten: 1, played: 2 });
+  });
+
+  it("counts a timed-out photo as played and lost", async () => {
+    const puzzles = withAiTimes([6.5, 6.5, 6.5]);
+    const { deps, pack, clock } = setup(puzzles);
+    let view = await startGame(deps, pack, ALICE, CONFIG);
+    for (let i = 0; i < puzzles.length; i++) {
+      view = await play(deps, view, { type: "start" });
+      clock.advance(CONFIG.limitSeconds + 1);
+      view = await getGame(deps, view.gameId, ALICE);
+      view = await play(deps, view, { type: "next" });
+    }
+    expect(view.results.every((r) => r.outcome === "timedOut")).toBe(true);
+    expect(view.beatAi).toEqual({ beaten: 0, played: 3 });
   });
 });
 

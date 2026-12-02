@@ -17,6 +17,7 @@
 // the time limit passes the round is over with 0 points; with no timers on the
 // server, the next request for the game (an action or a load) ends it.
 
+import { beatAiSummary } from "./beat-ai.ts";
 import { clockSeconds, createGame, step, timeOut, type Game, type Round, type RoundClock } from "./round.ts";
 import { scoreGame, validateTimedScoringConfig } from "./scoring.ts";
 import type {
@@ -390,9 +391,8 @@ export function toGameView(
       seed: puzzle.id, // opaque (#52), and images are served under other random ids, so it gives nothing away
       focus: { x: puzzle.reveal.focus.x, y: puzzle.reveal.focus.y },
       wrongGuesses: r.wrongGuesses,
-      // Beat the AI (#56): the level the AI needed, not the answer. null = never, or not run yet.
-      // TODO(#257): a solve time (`aiSolvedSeconds`) instead.
-      aiSolvedLevel: puzzle.aiSolvedLevel,
+      // Beat the AI (#278): the AI's solve time, a target, never the answer. null = never, or not run yet.
+      aiSolvedSeconds: puzzle.aiSolvedSeconds ?? null,
     };
     if (over) {
       round.answer = puzzle.answer;
@@ -423,8 +423,12 @@ export function toGameView(
   };
   if (state.lastOutcome !== null) view.lastOutcome = publicOutcome(state.lastOutcome, puzzles[state.index]);
   // Only once every round is over, so no answer is ever in a view while a round is played.
-  // `beatAi` is left out until Beat the AI compares solve times (#257): levels no longer exist.
-  if (state.finished) view.answers = puzzles.map((p) => p.answer);
+  if (state.finished) {
+    view.answers = puzzles.map((p) => p.answer);
+    // Beat the AI (#66, #278), counted here so the browser never decides it.
+    const aiSolvedSeconds = new Map(puzzles.map((p) => [p.id, p.aiSolvedSeconds ?? null]));
+    view.beatAi = beatAiSummary(rounds, (id) => aiSolvedSeconds.get(id) ?? null);
+  }
   return view;
 }
 
