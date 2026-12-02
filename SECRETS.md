@@ -23,7 +23,7 @@ DATABASE_URL_UNPOOLED: the direct connection for migrations.
 - Dev: .env.local.
 - Preview and production: Vercel, each marked Secret and each a separate Neon project.
 
-DATA_ENCRYPTION_KEY: the master key protects usernames and their lookup index, every saved game state, login device tokens, and lobby data.
+DATA_ENCRYPTION_KEY: the master key protects usernames and their lookup index, every saved game state, and login device tokens.
 
 - Dev: .env.local.
 - Preview and production: Vercel, marked Secret, a different key for each.
@@ -31,6 +31,7 @@ DATA_ENCRYPTION_KEY: the master key protects usernames and their lookup index, e
 RATE_LIMIT_HMAC_KEY: the key used to scramble visitors' IP addresses before they're
 stored for rate limiting
 
+- Dev: Unset on purpose the code makes a random key each time the server starts
 - Preview and production: Vercel, marked Secret, a different key for each.
 
 CRON_SECRET: this is a password that protects our daily cleanup job which happens once a day at 04:17 UTC.
@@ -50,7 +51,7 @@ TEST_USER_PASSWORD: the password that the command `npm run db:test-user -- <user
 - gitignore ignores every .env\* file except for .env.example
 - gitleaks works in three layers
   1. pre-commit hook: `.githooks/pre-commit` runs gitleaks on what you are commiting
-  2. pre-push hook: `.githooks/pre-push scans again before anything leaves your computer.
+  2. pre-push hook: `.githooks/pre-push` scans again before anything leaves your computer.
   3. CI: the "Secret scan + hook tests(gitleaks)" job is a required check on main hence a PR with a secret can't merge.
 - `scripts/install-gitleaks.sh` installs gitleaks and turns the hooks on. `npm ci` also turns them on, through the `prepare` and `scripts/enable-hooks.sh` scripts
 
@@ -62,7 +63,7 @@ TEST_USER_PASSWORD: the password that the command `npm run db:test-user -- <user
 
 ## 4. Backups
 
-All backups (database urls, data_encryption_keys, and rate_limit_hmac_keys) are stored in a locked notes app file created by Jacky Law.
+All backups (DATABASE_URLs, DATA_ENCRYPTION_KEYs, RATE_LIMIT_HMAC_KEYs, and CRON_SECRETS) are stored in a locked notes app file created by Jacky Law.
 
 ## 5. Catching leaks
 
