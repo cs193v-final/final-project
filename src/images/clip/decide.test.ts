@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerProbability,
   dot,
+  firstHeldSolve,
   firstSolvedLevel,
   focusGrid,
   isAnswer,
@@ -12,6 +13,7 @@ import {
   rank,
   rejectProbability,
   rejectReasons,
+  SOLVE_HOLD_FRAMES,
   SOLVE_STEP_SECONDS,
   solveTimes,
   suggestStartingPoints,
@@ -164,6 +166,37 @@ describe("solveTimes (when Beat the AI's solver looks, #257)", () => {
     [25, Number.NaN],
   ])("refuses revealSeconds %s with step %s", (revealSeconds, step) => {
     expect(() => solveTimes(revealSeconds, step)).toThrow(RangeError);
+  });
+});
+
+describe("firstHeldSolve (Beat the AI counts an answer CLIP keeps, #342)", () => {
+  const T = true;
+  const F = false;
+
+  it("needs the answer on top for two frames in a row, and counts from the first of them", () => {
+    expect(SOLVE_HOLD_FRAMES).toBe(2);
+    expect(firstHeldSolve([F, T, T, T])).toBe(1);
+    expect(firstHeldSolve([T, T, F])).toBe(0);
+  });
+
+  it("doesn't count a single lucky frame, even the very first", () => {
+    expect(firstHeldSolve([T, F, F, T, T])).toBe(3);
+    expect(firstHeldSolve([T, F, T, F, T, F])).toBeNull();
+    expect(firstHeldSolve([])).toBeNull();
+  });
+
+  it("counts the clear photo on its own, since it stays clear, but not a frame with more to come", () => {
+    expect(firstHeldSolve([F, F, T])).toBe(2);
+    expect(firstHeldSolve([F, F, T], 5)).toBeNull(); // the next batch decides
+    expect(firstHeldSolve([F, F, T, T], 5)).toBe(2);
+  });
+
+  it("with a hold of 1 is the old rule: the first frame CLIP gets", () => {
+    expect(firstHeldSolve([F, T, F], 3, 1)).toBe(1);
+  });
+
+  it.each([0, 1.5, -1])("refuses a hold of %j", (hold) => {
+    expect(() => firstHeldSolve([T, T], 2, hold)).toThrow(RangeError);
   });
 });
 
