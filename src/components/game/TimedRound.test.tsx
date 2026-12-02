@@ -128,7 +128,8 @@ describe("the photo loads before Start round (#279)", () => {
     const onStart = vi.fn();
     render(<TimedRound {...props({ phase: "ready", imageSrc: "/img/slow.webp", onStart })} />);
     expect(start()).toHaveFocus();
-    expect(status()).toHaveTextContent(""); // nothing said for a photo that may be about to decode
+    // Nothing said for a photo that may be about to decode. Truly empty, so it takes no space (#328).
+    expect(status()).toBeEmptyDOMElement();
     advance(PHOTO_QUIET_MS);
     expect(status()).toHaveTextContent("Loading the photo…");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
@@ -151,7 +152,7 @@ describe("the photo loads before Start round (#279)", () => {
     render(<TimedRound {...props({ phase: "ready", onStart })} />);
     await decoded();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
-    expect(status()).toHaveTextContent("");
+    expect(status()).toBeEmptyDOMElement();
     fireEvent.click(start());
     expect(onStart).toHaveBeenCalledOnce();
   });
@@ -467,9 +468,9 @@ describe("the monitor keeps its shape (#183)", () => {
 });
 
 describe("Beat the AI (#278)", () => {
-  it("shows the AI's time as a target from Start round on, and keeps it while the clock runs", () => {
+  it("shows the AI's time as a target once the clock runs, not before Start round (#328)", () => {
     const { rerender } = render(<TimedRound {...props({ phase: "ready", imageSrc: null, aiSolvedSeconds: 6.5 })} />);
-    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+    expect(screen.queryByText(/the AI/u)).not.toBeInTheDocument();
     rerender(<TimedRound {...props({ aiSolvedSeconds: 6.5 })} />);
     expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
   });
