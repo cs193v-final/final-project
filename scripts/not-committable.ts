@@ -6,8 +6,8 @@
 // as outside, so a folder named `..photos` inside the repo is still checked
 // (security audit L8, #95).
 //
-// The same rule as scripts/seed.ts and scripts/preview-levels.ts; #231 is
-// about moving those onto this helper too.
+// Every script that reads or writes private content uses this one check
+// (#231), so a fix here reaches all of them. Don't add another copy.
 //
 // Runs directly in Node 24 (type stripping).
 
