@@ -6,7 +6,7 @@ import { contentSecurityPolicy } from "@/server/security-headers";
 // The practice pack, as in practice.spec.ts (the JSON import attribute is for Playwright's ES modules).
 import sample from "@/puzzles/sample.json" with { type: "json" };
 
-import { cspViolations, expectSecurityHeaders, guess, guessBox, siteNav, waitForAccountLinks } from "../helpers";
+import { cspViolations, expectSecurityHeaders, guess, siteNav, startRound, waitForAccountLinks } from "../helpers";
 
 // Smoke test of a deployed site (#223, checklist item 4), on a desktop and a
 // phone: `BASE_URL=<url> npm run test:smoke` (playwright.smoke.config.ts).
@@ -38,6 +38,15 @@ const stanfordCta = stanford?.status === "available" ? stanford.cta : undefined;
 function isLocal(baseURL: string | undefined): boolean {
   const host = baseURL ? new URL(baseURL).hostname : "";
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
+/** The photo while a round's clock runs: a canvas the puzzle's effect is drawn on (#257). */
+const hiddenPhoto = (page: Page) => page.getByRole("img", { name: "The photo to guess, still hidden" });
+
+/** The points the round just over earned, from the round result's "+6,212 points in 4.2 s". */
+async function roundPoints(page: Page): Promise<number> {
+  const text = (await page.getByRole("region", { name: "Round result" }).getByText(/^\+[\d,]+ points?/).textContent()) ?? "";
+  return Number(/\+([\d,]+)/.exec(text)![1]!.replaceAll(",", ""));
 }
 
 /** The page's own alerts (not Next's route announcer, which also has role="alert"). */
@@ -145,16 +154,15 @@ test.describe("writes (SMOKE_WRITE=1)", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "Start practice" }).click();
     await expect(page.getByText(`Image 1 of ${puzzles.length}`)).toBeVisible({ timeout: 15_000 });
-    const image = page.getByRole("img", { name: /^Mystery image/ });
-    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    // The points come from the page's own "Worth N points now", not the default
-    // config: production's practice pack may have a stored scoring override (#204).
-    const worth = page.getByText(/^Worth \d+ points? now$/);
-    await expect(worth).toBeVisible();
-    const points = Number((await worth.textContent())?.match(/\d+/)?.[0]);
-    expect(points).toBeGreaterThan(0);
+    // Timed rounds (#255): the photo only appears after Start round.
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
     await guess(page, firstPuzzle.answer);
     await expect(page.getByRole("main").getByRole("status")).toContainText(`Correct! It's ${firstPuzzle.answer}.`);
+    // The points come from the page's own round result, not the default config:
+    // production's practice pack may have a stored scoring override (#204).
+    const points = await roundPoints(page);
+    expect(points).toBeGreaterThan(0);
     await expect(page.getByText(/^Score \d+$/)).toHaveText(`Score ${points}`);
     expect(violations).toEqual([]);
   });
@@ -163,8 +171,9 @@ test.describe("writes (SMOKE_WRITE=1)", () => {
     test.skip(!stanfordCta, "Stanford is still 'coming soon' in src/components/modes.ts (#65)");
     await page.goto("/");
     await page.getByRole("link", { name: stanfordCta! }).click();
-    await expect(guessBox(page)).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("img", { name: /^Mystery image/ })).toBeVisible();
+    await expect(page.getByText(/^Image 1 of \d+$/)).toBeVisible({ timeout: 15_000 });
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
   });
 
   test("a throwaway account signs up, logs out and back in, then deletes itself", async ({ page }) => {
