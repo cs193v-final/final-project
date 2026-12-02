@@ -1,6 +1,6 @@
 1.What AI system is being used in the project?
 
-This project uses OpenAI’s CLIP (version ViT-B/32), which is a model trained to match pictures to text. It runs offline through Transformers.js, and takes on three roles within the project. It helps pre-screen candidate photos to use as puzzles, it suggests starting points within the photos to zoom or reveal from, and works out each puzzle’s AI solve time for the Beat the AI mode. It does all these jobs locally as scripts run on a team member’s laptop. Moreover, an important feature of this system is that no player data goes into it and there’s no API key.  
+This project uses OpenAI’s CLIP (version ViT-B/32), which is a model trained to match pictures to text. It runs offline through Transformers.js, and takes on three roles within the project. It helps pre-screen candidate photos to use as puzzles, it suggests starting points within the photos to zoom or reveal from, and works out each puzzle’s AI solve time for the Beat the AI mode. It does all these jobs locally as scripts run on a team member’s laptop. Moreover, an important feature of this system is that no player data goes into it and there’s no API key.  As a result of CLIP not being an LLM, and no player data going to any AI, AI-SAFETY.md and AI-CONSENT.md do not apply to this project.
 
 2.What behaviors did we evaluate?
 
