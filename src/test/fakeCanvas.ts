@@ -1,8 +1,25 @@
 import { vi } from "vitest";
+import { forgetPreloadedPhotos } from "@/components/game/photo-preload";
 import type { Pixels } from "@/game/effects";
 
-/** How a photo URL behaves: decodes to these pixels, fails to load, or never finishes loading. */
-export type FakePhoto = Pixels | "fail" | "pending";
+/**
+ * How a photo URL behaves: decodes to these pixels, fails to load, never
+ * finishes loading, or decodes to `pixels` once `loaded` settles (see
+ * `deferredPhoto`).
+ */
+export type FakePhoto = Pixels | "fail" | "pending" | { pixels: Pixels; loaded: Promise<unknown> };
+
+/** A photo that loads (or fails) when the test says: put `photo` in `fakeCanvas`, then call `load()` or `fail()`. */
+export function deferredPhoto(pixels: Pixels = testPhoto()) {
+  let load!: () => void;
+  let fail!: () => void;
+  const loaded = new Promise<void>((resolve, reject) => {
+    load = resolve;
+    fail = () => reject(new Error("fake decode: the photo didn't load"));
+  });
+  loaded.catch(() => {}); // a failure is for the decode() that waits on it
+  return { photo: { pixels, loaded }, load, fail };
+}
 
 type Recorded = { count: number; last?: Uint8ClampedArray };
 
@@ -11,16 +28,23 @@ let undo: (() => void) | undefined;
 /**
  * jsdom can't decode images or draw on a canvas. Stands in for both: an
  * `<img>` or `new Image()` whose `src` is in `photos` decodes as listed (a
- * URL not listed fails), a photo drawn on a canvas reads back as its pixels,
+ * URL not listed behaves as `otherwise`, by default "fail"; give a photo to
+ * make every photo load, e.g. for a game whose Start round waits for its
+ * photo, #279), a photo drawn on a canvas reads back as its pixels,
  * and every frame put on a canvas is recorded (after calling `onPut`, e.g.
  * to make each frame take time on a faked clock). Undo with `removeFakeCanvas()`.
  */
-export function fakeCanvas(photos: Record<string, FakePhoto>, { onPut }: { onPut?: () => void } = {}) {
+export function fakeCanvas(
+  photos: Record<string, FakePhoto>,
+  { onPut, otherwise = "fail" }: { onPut?: () => void; otherwise?: FakePhoto } = {},
+) {
   removeFakeCanvas();
-  const photoOf = (image: HTMLImageElement): FakePhoto => photos[image.getAttribute("src") ?? ""] ?? "fail";
+  // Photos loaded under an earlier fake are kept decoded (#279); this fake starts fresh.
+  forgetPreloadedPhotos();
+  const photoOf = (image: HTMLImageElement): FakePhoto => photos[image.getAttribute("src") ?? ""] ?? otherwise;
   const pixelsOf = (image: HTMLImageElement) => {
     const photo = photoOf(image);
-    return typeof photo === "string" ? undefined : photo;
+    return typeof photo === "string" ? undefined : "loaded" in photo ? photo.pixels : photo;
   };
 
   Object.defineProperty(HTMLImageElement.prototype, "decode", {
@@ -28,6 +52,7 @@ export function fakeCanvas(photos: Record<string, FakePhoto>, { onPut }: { onPut
     value(this: HTMLImageElement) {
       const photo = photoOf(this);
       if (photo === "pending") return new Promise(() => {});
+      if (typeof photo === "object" && "loaded" in photo) return photo.loaded.then(() => undefined);
       return photo === "fail" ? Promise.reject(new Error("fake decode: the photo didn't load")) : Promise.resolve();
     },
   });
@@ -63,6 +88,7 @@ export function fakeCanvas(photos: Record<string, FakePhoto>, { onPut }: { onPut
     } as unknown as HTMLCanvasElement["getContext"]);
 
   undo = () => {
+    forgetPreloadedPhotos();
     delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
     width.mockRestore();
     height.mockRestore();

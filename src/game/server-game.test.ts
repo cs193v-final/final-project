@@ -111,7 +111,7 @@ function expectNoAnswers(view: GameView, puzzles: readonly Puzzle[]): void {
 const WRONG = "zzz definitely wrong";
 
 describe("startGame", () => {
-  it("returns the first round ready: no clock, no photo, no answer, and the game's scoring", async () => {
+  it("returns the first round ready: no clock, its photo to load (#279), no answer, and the game's scoring", async () => {
     const { deps, pack, puzzles } = setup();
     const view = await startGame(deps, pack, ALICE, CONFIG);
     expect(view).toEqual({
@@ -123,6 +123,7 @@ describe("startGame", () => {
         puzzleCount: 3,
         state: "ready",
         elapsedSeconds: null,
+        imageSrc: puzzles[0]!.imageUrl,
         effect: puzzles[0]!.effect ?? DEFAULT_EFFECT,
         seed: "p1",
         focus: puzzles[0]!.reveal.focus,
@@ -181,27 +182,39 @@ describe("start (#255)", () => {
   });
 });
 
-describe("no photo before start (#255)", () => {
-  it("sends no image URL while the round is ready, on any call", async () => {
-    const { deps, pack, puzzles } = setup();
+describe("the photo before start (#255, #279)", () => {
+  it("sends the current round's photo while it's ready, on every call, so the browser can load it before the clock runs", async () => {
+    const { deps, pack, puzzles, clock } = setup();
     const ready = await startGame(deps, pack, ALICE, CONFIG);
+    clock.advance(60); // time on the ready screen doesn't start the clock
     const loaded = await getGame(deps, ready.gameId, ALICE);
     const refused = await play(deps, ready, { type: "guess", guess: puzzles[0]!.answer });
     for (const view of [ready, loaded, refused]) {
-      expect(view.round?.state).toBe("ready");
-      expect(view.round).not.toHaveProperty("imageSrc");
-      for (const p of puzzles) expect(JSON.stringify(view)).not.toContain(p.imageUrl);
+      expect(view.round).toMatchObject({ state: "ready", elapsedSeconds: null, imageSrc: puzzles[0]!.imageUrl });
+      // Only this round's photo, never a later one.
+      for (const p of puzzles.slice(1)) expect(JSON.stringify(view)).not.toContain(p.imageUrl);
     }
   });
 
-  it("sends none for the next round either, until it is started", async () => {
+  it("sends the next round's photo once it's ready, and none of the rounds after it", async () => {
     const { deps, puzzles, view } = await startedGame();
     const solved = await play(deps, view, { type: "guess", guess: puzzles[0]!.answer });
     expect(solved.round?.imageSrc).toBe(puzzles[0]!.imageUrl); // the clear photo, with the answer
+    expect(JSON.stringify(solved)).not.toContain(puzzles[1]!.imageUrl);
     const next = await play(deps, solved, { type: "next" });
-    expect(next.round).toMatchObject({ position: 2, state: "ready", elapsedSeconds: null });
-    expect(next.round).not.toHaveProperty("imageSrc");
-    expect((await play(deps, next, { type: "start" })).round?.imageSrc).toBe(puzzles[1]!.imageUrl);
+    expect(next.round).toMatchObject({ position: 2, state: "ready", elapsedSeconds: null, imageSrc: puzzles[1]!.imageUrl });
+    expect(JSON.stringify(next)).not.toContain(puzzles[2]!.imageUrl);
+  });
+
+  it("still starts the clock only at start, however long the photo took to load", async () => {
+    const { deps, pack, puzzles, clock } = setup();
+    let view = await startGame(deps, pack, ALICE, CONFIG);
+    clock.advance(20); // a slow download on the ready screen
+    view = await play(deps, view, { type: "start" });
+    expect(view.round?.elapsedSeconds).toBe(-START_GRACE_SECONDS);
+    clock.advance(2 + START_GRACE_SECONDS);
+    view = await play(deps, view, { type: "guess", guess: puzzles[0]!.answer });
+    expect(view.results[0]).toMatchObject({ outcome: "correct", seconds: 2, points: scoreAt(2, CONFIG) });
   });
 
   it("refuses a guess before start, and changes nothing", async () => {
@@ -492,16 +505,17 @@ describe("images (#57): the full photo only", () => {
     return { ...base, deps, srcs, lookups };
   }
 
-  it("sends only the full photo's URL once started: no other level, no original", async () => {
+  it("sends only the full photo's URL, ready or started: no other level, no original", async () => {
     const { deps, pack, srcs, puzzles } = withLevels();
     const ready = await startGame(deps, pack, ALICE, CONFIG);
-    expect(ready.round).not.toHaveProperty("imageSrc");
     const view = await play(deps, ready, { type: "start" });
     const full = srcs.get("p1")!.at(-1)!;
-    expect(view.round?.imageSrc).toBe(full);
-    const json = JSON.stringify(view);
-    for (const src of [...srcs.values()].flat()) if (src !== full) expect(json).not.toContain(src);
-    for (const p of puzzles) expect(json).not.toContain(p.imageUrl);
+    for (const v of [ready, view]) {
+      expect(v.round?.imageSrc).toBe(full);
+      const json = JSON.stringify(v);
+      for (const src of [...srcs.values()].flat()) if (src !== full) expect(json).not.toContain(src);
+      for (const p of puzzles) expect(json).not.toContain(p.imageUrl);
+    }
   });
 
   it("looks up only the current puzzle's images, and none once the game is finished", async () => {

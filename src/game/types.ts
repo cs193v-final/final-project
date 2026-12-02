@@ -69,7 +69,8 @@ export type GuessOutcome =
 /**
  * Owner: Jacky. Timed rounds (#255): ready → (start) playing → correct |
  * timedOut → (next) the next puzzle's ready. `ready` is before the clock
- * starts (no photo yet); `timedOut` is a round that reached the time limit.
+ * starts (the photo is loading, not shown, #279); `timedOut` is a round that
+ * reached the time limit.
  */
 export type RoundState = "ready" | "playing" | "correct" | "timedOut";
 
@@ -166,7 +167,8 @@ export type GameAction =
 /**
  * Owner: Jacky (`aiSolvedLevel`: Darian). PROPOSAL (#54; timed rounds, #255).
  * Everything the browser may see about the current puzzle. No answer until
- * the round is over, and no photo until its clock has started.
+ * the round is over. The photo's URL is sent from `ready` on, so the browser
+ * can load it before the clock starts (#279); the ready screen never shows it.
  */
 export type PublicRound = {
   position: number; // 1-based
@@ -183,7 +185,12 @@ export type PublicRound = {
    * score it with `scoreAt`, as max(0, t).
    */
   elapsedSeconds: number | null;
-  /** The full photo, only once the round has started (never while `ready`). The browser draws `effect` over it. */
+  /**
+   * The current round's full photo, in every state (#279: also while `ready`,
+   * so the browser loads and decodes it before Start round; it isn't shown
+   * until the clock runs). The browser draws `effect` over it. Optional for
+   * views stored or built before #279.
+   */
   imageSrc?: string;
   effect: PuzzleEffect; // the puzzle's effect, or `DEFAULT_EFFECT` (server-game.ts) while none is chosen (#258)
   /** Opaque per-puzzle seed for effects that need one (the tiles' order, #257): the puzzle id, which is opaque (#52). */

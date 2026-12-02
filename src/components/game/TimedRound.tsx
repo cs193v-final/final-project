@@ -19,6 +19,7 @@ import {
   usePrefersReducedMotion,
 } from "./motion";
 import { CAPS, Corners, CropMark, MONITOR, MONITOR_EMPTY, MONITOR_FRAME } from "./monitor";
+import { photoStatusText, useStartAfterPhoto } from "./photo-preload";
 import { buzz, sounds, unlockAudio } from "./sound";
 import { SoundToggle } from "./SoundToggle";
 
@@ -32,7 +33,11 @@ export type TimedRoundPhase = "ready" | "playing" | "correct" | "timedOut";
 
 export type TimedRoundProps = {
   phase: TimedRoundPhase;
-  /** The clear photo. Null before the round starts: the server only sends it after `start`. */
+  /**
+   * The clear photo. While `ready` it's loaded and decoded but not shown, and
+   * a press of Start round waits for it, so the download isn't on the clock (#279).
+   * Null: no photo yet (nothing to wait for).
+   */
   imageSrc: string | null;
   /** How the photo is hidden while the clock runs (#258), drawn by src/game/effects (#257). Missing = `DEFAULT_EFFECT`. */
   effect?: PuzzleEffect | undefined;
@@ -142,6 +147,8 @@ export function TimedRound({
   onTimeUp,
 }: TimedRoundProps) {
   const clock = useRoundClock(phase === "playing", elapsedSeconds, scoring);
+  // On the ready screen, load the photo before the clock can start (#279).
+  const photo = useStartAfterPhoto(phase === "ready" ? imageSrc : null, onStart);
   // With reduced motion the photo moves on about once a second, not every frame (#281).
   const reduced = usePrefersReducedMotion();
   const photoProgress = reduced ? steppedProgress(clock, scoring) : clock.progress;
@@ -256,18 +263,31 @@ export function TimedRound({
               The score starts at {formatPoints(scoring.maxPoints)} and drains until you guess right.
             </p>
           )}
+          {/* Pressed before the photo is in, it waits for it (#279), marked aria-disabled so it keeps focus. */}
           <Button
             size="lg"
-            disabled={pending}
+            disabled={pending || photo.queued || photo.status === "failed"}
             onClick={() => {
               // A click is what lets the browser play this round's sounds.
               unlockAudio();
-              onStart();
+              photo.press();
             }}
             autoFocus
           >
             Start round
           </Button>
+          <p
+            role="status"
+            aria-live="polite"
+            className={`min-h-5 text-sm ${photo.status === "failed" ? "font-semibold text-rust" : "text-zinc-600 dark:text-zinc-300"}`}
+          >
+            {photoStatusText(photo.status, photo.queued)}
+          </p>
+          {photo.status === "failed" ? (
+            <Button variant="secondary" onClick={photo.retry}>
+              Try again
+            </Button>
+          ) : null}
         </div>
       ) : phase === "playing" ? (
         <GuessForm

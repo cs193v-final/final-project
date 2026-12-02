@@ -120,16 +120,18 @@ describe("the daily on the server", () => {
     expect(await gameCount()).toBe(0);
   });
 
-  it("once cut: no photo before start, then only the cut full photo; resumes, and never starts a second game", async () => {
+  it("once cut: only the cut full photo, from the ready screen on (#279); resumes, and never starts a second game", async () => {
     // The stand-in originals are the practice photos in public/puzzles/.
     await cutPuzzleImages(db, PUZZLES, (p) => join(root, "public", "puzzles", p.imageUrl.replace("images/", "")));
 
     let view = ok(await startTodaysDaily(NOV1, BEFORE_MIDNIGHT));
     expect(view.round).toMatchObject({ state: "ready" });
-    expect(view.round).not.toHaveProperty("imageSrc");
+    // The cut full photo already, to load before the clock starts (#279).
+    const photo = view.round!.imageSrc;
+    expect(photo).toMatch(/^\/img\/[0-9a-f]{32}\.webp$/u);
 
     view = ok(await actOnGame(view.gameId, { type: "start" }, view.revision));
-    expect(view.round!.imageSrc).toMatch(/^\/img\/[0-9a-f]{32}\.webp$/u);
+    expect(view.round!.imageSrc).toBe(photo);
     // The full photo: the last level cut for this puzzle, never a tighter one.
     const { rows } = await pg.query<{ src: string }>(
       "SELECT src FROM puzzle_images WHERE puzzle_id = $1 ORDER BY level DESC LIMIT 1",

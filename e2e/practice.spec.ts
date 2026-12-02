@@ -301,7 +301,7 @@ test("a start that finishes while the next page is still loading doesn't pull th
   expect(new URL(page.url()).pathname).toBe("/leaderboard");
 });
 
-test("the browser gets no photo before Start round, then only the full photo (#255, #57)", async ({ page }) => {
+test("the browser loads only the current full photo before Start round, without showing it (#279, #255, #57)", async ({ page }) => {
   // Keep every Server Action response, as watchServerActions does.
   const responses: string[] = [];
   await page.route("**/*", async (route) => {
@@ -317,9 +317,12 @@ test("the browser gets no photo before Start round, then only the full photo (#2
 
   await page.goto("/play");
   await expect(startRoundButton(page)).toBeVisible();
-  // Before the start: no image URL in any response or in the page.
-  for (const body of responses) expect(distinctImageUrls(body).size, body.slice(0, 200)).toBe(0);
-  expect(distinctImageUrls(await page.content()).size).toBe(0);
+  // Before the start: the game's responses carry one image URL, the current round's full photo,
+  // and the browser loads it (#279) without showing it.
+  await expect.poll(() => new Set(responses.flatMap((body) => [...distinctImageUrls(body)])).size).toBe(1);
+  const src = [...distinctImageUrls(responses.join("\n"))][0]!;
+  await expect.poll(() => requested).toContain(src);
+  await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
 
   await startRound(page);
   await expect(hiddenPhoto(page)).toBeVisible();
@@ -328,14 +331,65 @@ test("the browser gets no photo before Start round, then only the full photo (#2
   // Once the round is over the clear photo is shown as an <img>: the same one file.
   await guess(page, puzzleAt(0).answer);
   const image = page.getByRole("img", { name: "The photo, fully clear" });
-  await expect(image).toHaveAttribute("src", /^\/img\/[0-9a-f]{32}\.webp$/u);
-  const src = await image.getAttribute("src");
+  await expect(image).toHaveAttribute("src", src);
   await page.reload();
-  await expect(image).toHaveAttribute("src", src!);
+  await expect(image).toHaveAttribute("src", src);
   expect([...distinctImageUrls(await page.content())]).toEqual([src]);
 
   // The original photo in public/ was never fetched.
   expect(requested.filter((path) => path.startsWith("/puzzles/"))).toEqual([]);
+});
+
+test("on a slow phone connection, Start round waits for the photo, so it shows as soon as the clock runs (#279)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "a throttled phone profile");
+  test.skip(count < 2, "plays two images");
+  await page.goto("/play");
+  await startRound(page);
+  await guess(page, puzzleAt(0).answer);
+  await expect(status(page)).toContainText(`Correct! It's ${puzzleAt(0).answer}.`);
+
+  // When photo 2 finished downloading (the only cut photo asked for after Next image), and when the round's start was sent.
+  let afterNext = false;
+  let photoDoneAt: number | null = null;
+  page.on("requestfinished", (request) => {
+    if (afterNext && photoDoneAt === null && distinctImageUrls(new URL(request.url()).pathname).size === 1) photoDoneAt = Date.now();
+  });
+  let startSentAt: number | null = null;
+  let watchForStart = false;
+  page.on("request", (request) => {
+    if (watchForStart && startSentAt === null && request.method() === "POST" && request.headers()["next-action"]) startSentAt = Date.now();
+  });
+
+  // From here on, Chrome DevTools' "Slow 4G": 562.5 ms latency, about 1.4 Mbps down.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: 562.5,
+    downloadThroughput: (1.6 * 1024 * 1024 * 0.9) / 8,
+    uploadThroughput: (750 * 1024 * 0.9) / 8,
+  });
+  afterNext = true;
+  await page.getByRole("button", { name: "Next image" }).click();
+  await expect(page.getByText(`Image 2 of ${count}`)).toBeVisible();
+  // Pressed at once, while photo 2 is still on its way: the start waits for it, and says so.
+  watchForStart = true;
+  await startRoundButton(page).click();
+  await expect(status(page)).toHaveText("Loading the photo… The round starts as soon as it's in.");
+  await expect(startRoundButton(page)).toHaveAttribute("aria-disabled", "true");
+
+  // The round starts by itself once the photo is in. The score starts draining when the start's
+  // response arrives: that's when the live score appears.
+  await expect(page.getByRole("timer", { name: "Points if you guess now" })).toBeVisible({ timeout: 30_000 });
+  // The effect's first frame is drawn within 0.5 s of that, from the photo already decoded, not after a download.
+  await expect(hiddenPhoto(page)).toBeVisible({ timeout: 500 });
+  // And the start went out only after the photo had arrived.
+  expect(photoDoneAt, "photo 2 was downloaded").not.toBeNull();
+  expect(startSentAt, "the start was sent").not.toBeNull();
+  expect(startSentAt!).toBeGreaterThanOrEqual(photoDoneAt!);
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 });
 
 test("the controls under the image stay in the same place for a wide and a tall photo (#183)", async ({ page }) => {

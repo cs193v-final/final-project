@@ -6,8 +6,9 @@ import { howToPlay } from "@/game/how-to-play";
 import { scoreAt } from "@/game/scoring";
 import { formatPoints } from "@/game/round-clock";
 import type { TimedScoringConfig } from "@/game/types";
-import { fakeCanvas, removeFakeCanvas, sameFrame, testPhoto } from "@/test/fakeCanvas";
+import { deferredPhoto, fakeCanvas, removeFakeCanvas, sameFrame, testPhoto } from "@/test/fakeCanvas";
 import { fakeAnimate, fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
+import { PHOTO_QUIET_MS, PHOTO_SLOW_MS } from "./photo-preload";
 import { TimedRound, type TimedRoundProps } from "./TimedRound";
 
 // Spec for the timed round screen (#256). Points come from scoreAt and the
@@ -114,6 +115,86 @@ describe("before the round starts", () => {
     rerender(<TimedRound {...props({ phase: "playing", elapsedSeconds: 0 })} />);
     advance(100);
     expect(livePoints()).toBe(formatPoints(scoreAt(0.1, SCORING)));
+  });
+});
+
+describe("the photo loads before Start round (#279)", () => {
+  const start = () => screen.getByRole("button", { name: "Start round" });
+  const status = () => screen.getByRole("status");
+
+  it("a press of Start round before the photo is in waits for it, then starts the round; the photo isn't shown meanwhile", async () => {
+    const slow = deferredPhoto();
+    fakeCanvas({ "/img/slow.webp": slow.photo });
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", imageSrc: "/img/slow.webp", onStart })} />);
+    expect(start()).toHaveFocus();
+    expect(status()).toHaveTextContent(""); // nothing said for a photo that may be about to decode
+    advance(PHOTO_QUIET_MS);
+    expect(status()).toHaveTextContent("Loading the photo…");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    fireEvent.click(start());
+    expect(onStart).not.toHaveBeenCalled(); // the clock can't start before the photo can be drawn
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+    expect(start()).toHaveFocus();
+    expect(status()).toHaveTextContent("Loading the photo… The round starts as soon as it's in.");
+    fireEvent.click(start());
+
+    slow.load();
+    await decoded();
+    expect(onStart).toHaveBeenCalledOnce();
+  });
+
+  it("starts at once once the photo is in, which isn't shown until the round starts", async () => {
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", onStart })} />);
+    await decoded();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(status()).toHaveTextContent("");
+    fireEvent.click(start());
+    expect(onStart).toHaveBeenCalledOnce();
+  });
+
+  it("says when the photo didn't load, and Try again loads it", async () => {
+    fakeCanvas({ "/img/test.webp": "fail" });
+    render(<TimedRound {...props({ phase: "ready" })} />);
+    await decoded();
+    expect(status()).toHaveTextContent("The photo didn't load. Check your connection and try again.");
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await decoded();
+    expect(start()).toHaveAttribute("aria-disabled", "false");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it(`starts a waiting round anyway once the photo has taken ${PHOTO_SLOW_MS / 1000} s, and says the clock will run`, () => {
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", onStart })} />); // "/img/test.webp" never finishes loading here
+    fireEvent.click(start());
+    advance(PHOTO_SLOW_MS - 1);
+    expect(onStart).not.toHaveBeenCalled();
+    advance(1);
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(status()).toHaveTextContent(/still loading.*start anyway.*clock runs/);
+  });
+
+  it("draws the first frame from the photo already loaded on the ready screen, without loading it again", async () => {
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode");
+    const { rerender } = render(<TimedRound {...props({ phase: "ready" })} />);
+    await decoded();
+    rerender(<TimedRound {...props({ phase: "playing", elapsedSeconds: 0 })} />);
+    await decoded();
+    expect(screen.getByRole("img", { name: "The photo to guess, still hidden" })).toBeInTheDocument();
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+
+  it("has nothing to wait for without a photo", () => {
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null })} />);
+    expect(start()).toHaveAttribute("aria-disabled", "false");
   });
 });
 
