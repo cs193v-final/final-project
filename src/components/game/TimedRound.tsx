@@ -252,8 +252,9 @@ export function TimedRound({
       </div>
       <div className="flex w-full flex-col items-center gap-4 pt-4 pb-2">
       {justWon ? <Confetti /> : null}
-      {/* The AI's time as a target, from Start round on, so it doesn't jump in when the clock starts. */}
-      {over ? null : <AiBadge aiSolvedSeconds={aiSolvedSeconds} />}
+      {/* The AI's time as a target while the clock runs. Not before Start round: there, the first
+          round's rules and Start round already fill a 720 px window (#328). */}
+      {phase === "playing" ? <AiBadge aiSolvedSeconds={aiSolvedSeconds} /> : null}
 
       {phase === "ready" ? (
         <div className="flex flex-col items-center gap-2 text-center">
@@ -286,12 +287,13 @@ export function TimedRound({
           >
             Start round
           </Button>
+          {/* Always there, so screen readers announce it; while empty it takes no space, its gap included (#328). */}
           <p
             role="status"
             aria-live="polite"
-            className={`min-h-5 text-sm ${photo.status === "failed" ? "font-semibold text-rust" : "text-zinc-600 dark:text-zinc-300"}`}
+            className={`text-sm empty:-mt-2 ${photo.status === "failed" ? "font-semibold text-rust" : "text-zinc-600 dark:text-zinc-300"}`}
           >
-            {photoStatusText(photo.status, photo.queued)}
+            {photoStatusText(photo.status, photo.queued) || null}
           </p>
           {photo.status === "failed" ? (
             <Button variant="secondary" onClick={photo.retry}>

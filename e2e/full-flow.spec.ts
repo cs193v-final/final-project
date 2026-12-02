@@ -47,7 +47,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 /** Beat the AI (#278): the AI's time for `p` from the puzzle data, as the screen shows it, or null without one. */
 const aiTime = (p: Puzzle) => (p.aiSolvedSeconds === undefined ? null : formatSeconds(p.aiSolvedSeconds));
 
-/** Before the round is over: the AI's time as a target, or nothing about the AI. */
+/** While the clock runs: the AI's time as a target, or nothing about the AI. */
 async function expectAiTarget(page: Page, p: Puzzle) {
   const time = aiTime(p);
   if (time === null) await expect(page.getByText(/the AI/)).toHaveCount(0);
@@ -180,7 +180,8 @@ test("a test user signs up, plays the server game to the end and again, and logs
   // Image 1: no photo before Start round; then a wrong guess, then the right answer.
   const first = puzzleAt(0);
   await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
-  await expectAiTarget(page, first);
+  // The AI's time shows once the clock runs, not before Start round (#328).
+  await expect(page.getByText(/the AI/)).toHaveCount(0);
   await startRound(page);
   await expectAiTarget(page, first);
   await guess(page, "definitely not the answer");
