@@ -1,7 +1,8 @@
 // Beat the AI's solver (#56, by solve time #257): CLIP watches every puzzle's
 // effect clear up on its stored photo, what players see, and the first time
-// its top guess is the answer becomes the puzzle's `aiSolvedSeconds` (`null`
-// = never, even once the photo is clear). The command is scripts/solve-ai.ts;
+// its top guess is the answer, and stays the answer on the next frame (#342),
+// becomes the puzzle's `aiSolvedSeconds` (`null` = never, even once the photo
+// is clear). The command is scripts/solve-ai.ts;
 // this is the part the tests use.
 //
 // `db:seed` writes `ai_solved_seconds` from the content file, so the solver

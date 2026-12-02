@@ -8,8 +8,9 @@
 //   the first (tightest) view but gets it by the middle one.
 // - Beat the AI: the first view where CLIP's top guess is the answer is
 //   `aiSolvedLevel`, or `null` if it never is. With timed rounds (#257) the
-//   views are the effect's frames at `solveTimes`, and the first one CLIP
-//   gets is `aiSolvedSeconds`.
+//   views are the effect's frames at `solveTimes`, and `aiSolvedSeconds` is
+//   the first one from which CLIP gets it `SOLVE_HOLD_FRAMES` frames in a row
+//   (#342), so a single lucky frame doesn't count.
 //
 // "CLIP's guess is the answer" (isAnswer) compares the label with the answer
 // and its alternates the way the game normalizes guesses (case, punctuation),
@@ -121,6 +122,32 @@ export function solveTimes(revealSeconds: number, step = SOLVE_STEP_SECONDS): nu
   for (let i = 0; at(i) < revealSeconds; i++) times.push(at(i));
   times.push(revealSeconds);
   return times;
+}
+
+/**
+ * How many frames in a row CLIP's top guess must be the answer before Beat the
+ * AI counts it (#342). One frame alone was often luck: with about 670 labels,
+ * the answer could come out on top at 4% to an unrelated label's 3%, and be
+ * gone the next half second. That gave an AI time of 0.0 s, which no player
+ * can beat.
+ */
+export const SOLVE_HOLD_FRAMES = 2;
+
+/**
+ * The first of `hold` frames in a row whose top guess is the answer, as an
+ * index into `solved` (one entry per frame, in order), or `null` if there's
+ * none yet. `frames` is how many frames the whole reveal has: the last one is
+ * the clear photo, which stays clear for the rest of the round, so a run that
+ * reaches it counts even if it's shorter than `hold`.
+ */
+export function firstHeldSolve(solved: readonly boolean[], frames = solved.length, hold = SOLVE_HOLD_FRAMES): number | null {
+  if (!Number.isInteger(hold) || hold < 1) throw new RangeError(`firstHeldSolve: hold must be a whole number of at least 1, got ${hold}`);
+  let run = 0;
+  for (let i = 0; i < solved.length; i++) {
+    run = solved[i] ? run + 1 : 0;
+    if (run === hold || (run > 0 && i === frames - 1)) return i - run + 1;
+  }
+  return null;
 }
 
 /** At full view, the answer is CLIP's top guess. Otherwise the photo is rejected. */

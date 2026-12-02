@@ -19,6 +19,7 @@ import {
   answerProbability,
   dot,
   firstSolvedLevel,
+  firstHeldSolve,
   focusGrid,
   isRecognizable,
   rank,
@@ -258,9 +259,10 @@ export type SolvablePuzzle = Answer & Pick<Puzzle, "id" | "reveal" | "effect">;
  * Beat the AI by solve time (#257): CLIP watches `puzzle`'s effect clear up on
  * `image` (what players see: a file path or encoded bytes), one frame every
  * `step` seconds of the round's clock, drawn by the same code as the round
- * screen. `aiSolvedSeconds` is the first time its top guess is the answer, or
- * `null` if it never is, even once the photo is clear. `steps` has each frame
- * CLIP looked at, up to the end of the batch that solved it.
+ * screen. `aiSolvedSeconds` is the first time its top guess is the answer and
+ * stays the answer on the next frame (`firstHeldSolve`, #342), or `null` if it
+ * never does, even once the photo is clear. `steps` has each frame CLIP looked
+ * at, up to the end of the batch where it held.
  */
 export async function solveTimed(
   classifier: Classifier,
@@ -296,8 +298,11 @@ export async function solveTimed(
         solved: solves(puzzle, ranking),
       });
     });
-    const solved = steps.find((s) => s.solved);
-    if (solved !== undefined) return { aiSolvedSeconds: solved.seconds, steps };
+    const held = firstHeldSolve(
+      steps.map((s) => s.solved),
+      times.length,
+    );
+    if (held !== null) return { aiSolvedSeconds: steps[held]!.seconds, steps };
   }
   return { aiSolvedSeconds: null, steps };
 }
