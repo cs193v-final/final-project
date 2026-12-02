@@ -400,7 +400,7 @@ describe("PracticeGame Beat the AI (#278)", () => {
 
   it("shows the AI's time as a target, then how you did, and counts it on the final score", async () => {
     const { user, input, server, startRound } = await setup(withAi);
-    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+    expect(screen.queryByText(/the AI/u)).not.toBeInTheDocument();
     await startRound();
     expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
     server.clock.advance(START_GRACE_SECONDS + 4.2);
