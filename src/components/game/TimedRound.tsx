@@ -26,7 +26,9 @@ import { SoundToggle } from "./SoundToggle";
 
 /**
  * Where the round is, as the server last said (#255):
- * - `ready`: not started; the photo isn't sent yet, only Start round.
+ * - `ready`: not started, and the clock isn't running. The photo is already
+ *   sent, so it downloads before Start round (#279; accepted in the security
+ *   audit, N1), but only Start round is shown.
  * - `playing`: the clock runs and the photo clears up.
  * - `correct` / `timedOut`: the round is over; the clear photo and the result.
  */

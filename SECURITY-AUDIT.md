@@ -10,6 +10,8 @@ There are two audits:
 
 **Audited:** `main` at `fe8440e`, after the last feature merge (#343). It's the commit production runs (#223).
 
+**Status update:** 2026-12-03, on `main` at `fd58fe9`. This records which findings have been fixed since. It's taken from the merged PRs, with each fix checked in the code on `main`; it isn't a new audit. Fixes to the app's code (N2, N4, N11) reach production with its next deploy (#223), since production still runs `fe8440e`. The repo and CI fixes (N5, N6's part, N12) are in effect now.
+
 **Method.** Four independent reviews, one per area:
 - **A:** accounts, sessions, encryption and the expired-row sweep;
 - **B:** game integrity and answer secrecy (the timed reveal, scoring, Beat the AI, the leaderboard, streaks);
@@ -24,11 +26,24 @@ Each read its code in full and probed a production build (`next build`, `next st
 
 The two medium findings are about the timed reveal and the image route:
 - the browser gets the clear photo before the round's clock starts, so the reveal, the leaderboard and Beat the AI are honor-system (N1, accepted in the redesign, #254);
-- percent-encoded image paths get past the M5 fix, which may let a script skip the CDN and read images from the database (N2, suspected).
+- percent-encoded image paths get past the M5 fix, which may let a script skip the CDN and read images from the database (N2, suspected; fixed since, in #352).
 
 The 10 low findings are mostly cost controls (N7, N8), repo rules for secrets (N5, N6) and account edge cases (N4, N9, N10).
 
-Of the Checkpoint 2 audit's 26 findings, **23 are fixed**, **2 are partly fixed** (M1, M5) and **1 is accepted** (F2). See [Status of the Checkpoint 2 findings](#status-of-the-checkpoint-2-findings).
+**Fixed since (Dec 3):**
+- N2 (#352);
+- N4 (#353);
+- N5 and N12 (#356);
+- N11 (#354);
+- N6 in part (#356).
+
+**Still open:**
+- N1, which stays accepted;
+- N3, N7 and N8 (#348), with PR #355 fixing N7 and N8;
+- N6's ruleset setting (#348);
+- N9 and N10 (#349).
+
+Of the Checkpoint 2 audit's 26 findings, **24 are fixed** (M5 since, in #352), **1 is partly fixed** (M1) and **1 is accepted** (F2). See [Status of the Checkpoint 2 findings](#status-of-the-checkpoint-2-findings).
 
 | Severity | New in this audit |
 |---|---|
@@ -49,6 +64,7 @@ Of the Checkpoint 2 audit's 26 findings, **23 are fixed**, **2 are partly fixed*
   - Only the current round's photo is sent, never a later one, and the answer text itself never leaks.
 - **Accepted:** #254 decided that cheating isn't a priority (agreed with our shepherd), and PR #314 names this cost. It reverses the Checkpoint 2 audit's I1. The leaderboard and Beat the AI are therefore honor-system.
 - **Fix, if wanted:** send the photo's URL only in the `start` response, and start the clock when the photo is shown (capped a few seconds after `start`). Or preload encrypted bytes and send the key with `start`. The comment at `src/components/game/TimedRound.tsx:29` ("the photo isn't sent yet") is out of date.
+- **Status (Dec 3):** still accepted. The `TimedRound.tsx` comment now says the photo is sent before Start round (#347).
 - **Owner:** Darian. **Issue:** #347.
 
 #### N2. Percent-encoded image paths get past the query-string check, and may skip the CDN cache
@@ -58,22 +74,26 @@ Of the Checkpoint 2 audit's 26 findings, **23 are fixed**, **2 are partly fixed*
   - So each image has billions of spellings. If Vercel's CDN keys its cache on the raw path, every spelling is a miss: a function call and a 100–860 KB read from Neon, with no rate limit.
   - About 20,000 such requests would use up Neon's free 5 GB of monthly transfer. Image ids aren't secret: every player gets one per round.
 - **Fix:** return 404 unless the raw path is exactly `/img/<file>` (`new URL(request.url).pathname === "/img/" + file`) and `request.url` has no `?` at all. Then confirm `x-vercel-cache: HIT` on a deploy (M6).
+- **Status (Dec 3): fixed** in #352 (`d0b14b4`), with tests. The route now serves only the exact `/img/<file>` URL. A `?` anywhere, or any percent-encoding in the path, is a 404 before the database is read.
+  - The CDN part turned out unlikely. On production, read-only GETs of a public practice photo showed percent-encoded and trailing-`?` spellings coming from the same cache entry as the plain URL (`HIT`, same `age`). So on Vercel, N2 most likely never reached the database.
+  - A bare trailing `?` never reaches the route: Next drops it first, so that spelling is served like the plain URL.
+  - Production gets the route fix with its next deploy. `x-vercel-cache: HIT` on an `/img` response is still to confirm (M6).
 - **Owner:** Darian. **Issue:** #347.
 
 ### Low
 
-| # | Finding | Where | Verified? | Owner | Issue |
+| # | Finding | Where | Verified? | Owner | Issue and status (Dec 3) |
 |---|---|---|---|---|---|
-| N3 | **Wrong guesses are free, and the cap is 50 per round**, so a script can send a word list for the day's theme the moment a round starts. 50 wrong guesses took 0.75 s locally, and a 50-word list for the theme solved all five rounds of a daily in under a second each. This still works if N1 is fixed. Fix: a minimum gap between guesses (kept in the game state), a lower cap, or a time cost per wrong guess (#254 planned one "if playtests show guess spam") | `src/game/scoring.ts:44`, `src/game/server-game.ts:291` | verified (probe) | Jacky | #348 |
-| N4 | **A stolen session can stop the owner changing the password or deleting the account.** The per-user limit (10 per 15 min) counts before the password check and is cleared only on success. So 11 wrong tries from the thief's session lock the owner out of both, and changing the password is how other sessions end. The thief can repeat it every window until the session expires (30 days). Fix: count failures per session, with a higher per-user ceiling | `src/auth/accounts.ts:367-370`, `:419` | verified (probe) | Ethan | #349 |
-| N5 | **The CI secret scan and the pre-push hook never scan what a merge commit itself adds** (no `-m`). A secret pasted while resolving a conflict in GitHub's web editor, where no hooks run, passes CI and the merge queue. Fix: add `-m` to the three `--log-opts`, and a merge case to `scripts/test-hooks.sh` | `.github/workflows/ci.yml:40-41,45`, `.githooks/pre-push:28` | verified (scratch repo) | Jacky | #348 |
-| N6 | **CODEOWNERS isn't enforced.** The ruleset on `main` has `require_code_owner_review: false`, although `.github/CODEOWNERS` says it's on, so database and auth PRs don't need an owner's approval. The secret-scanning setup (`.gitleaks.toml`, `.gitleaksignore`, `.githooks/`, `.github/`) has no owner, and a PR's scan uses that PR's own config. Fix: turn on code-owner review in the ruleset, and add those paths to CODEOWNERS | `main` ruleset (`gh api …/rules/branches/main`), `.github/CODEOWNERS:1-2` | verified (`gh api`) | Jacky | #348 |
-| N7 | **`dailyStatsAction` isn't rate-limited** (it has a `TODO(#85)`). Each call is a lookup, a decrypt and two aggregate queries; 200 calls in 1.1 s from one player all succeeded. Fix: call `checkActionLimits` first | `src/app/daily/actions.ts:23` | verified (probe) | Jacky | #348 |
-| N8 | **Game rows are never deleted.** Without a cookie, every start makes a new anonymous owner and row, limited only by the start rate (300 an hour per address, each IPv6 /64 separately). That's about 7,000 rows (~1.2 KB each) a day per address, toward Neon's storage limit, after which writes fail. Fix: sweep untouched anonymous games after some days, with the other sweepers | `src/server/sweep.ts:43-46` | verified (code) | Jacky | #348 |
-| N9 | **Login names are shown to logged-out visitors on `/leaderboard`, and sign-up doesn't say so.** Usernames are also login names, so the board lists real accounts to guess passwords for (the login limits still apply). #62 left this open (`LEADERBOARD_PUBLIC`). Fix: a notice at sign-up, an opt-out, or display names | `src/server/leaderboard.ts:19`, `src/components/account/AccountForm.tsx:60` | verified (code) | Ethan | #349 |
-| N10 | **Game states saved before encryption are still read as plain JSON** when `state_encrypted` is NULL, which the schema allows. So someone with database write access but no key could plant a game state without failing GCM's check (probe, on our own game). They could already edit the plain `total` and `game_rounds` columns. Fix: once `db:encrypt-games` has run on every tier, drop the column and the fallback, as `schema.ts:314-319` plans | `src/db/games.ts:137-140`, `src/db/schema.ts:367` | verified (probe) | Ethan | #349 (related: #165) |
-| N11 | **`"use cache"` functions can be called directly as Server Actions, with any argument.** Called with a future date, the credits one returned the photo credits (source and Commons link) of every scheduled daily; the daily-intro one returns any future day's theme, and the leaderboard one any day's top 10. Not reachable today: their ids are salted per build and appear in no page, payload or client chunk (checked). Fix: inside each cached function, refuse a date after today (`dailyDateAt(new Date())`) | `src/server/credits.ts:21-25`, `src/server/daily.ts:41`, `src/server/leaderboard.ts:59` | verified (probe) | Joseph | #350 |
-| N12 | **A symlinked `content` folder isn't git-ignored.** `/content/`, with its trailing slash, only matches a real folder, and TECHNICAL.md suggests a symlink. `git add -A` would commit the link: its target path, not the answers. `.vercelignore` has the same pattern (suspected). Fix: `/content` and `content`, without the slash | `.gitignore:32`, `.vercelignore:23` | verified (scratch clone) | Jacky | #348 |
+| N3 | **Wrong guesses are free, and the cap is 50 per round**, so a script can send a word list for the day's theme the moment a round starts. 50 wrong guesses took 0.75 s locally, and a 50-word list for the theme solved all five rounds of a daily in under a second each. This still works if N1 is fixed. Fix: a minimum gap between guesses (kept in the game state), a lower cap, or a time cost per wrong guess (#254 planned one "if playtests show guess spam") | `src/game/scoring.ts:44`, `src/game/server-game.ts:291` | verified (probe) | Jacky | #348, open |
+| N4 | **A stolen session can stop the owner changing the password or deleting the account.** The per-user limit (10 per 15 min) counts before the password check and is cleared only on success. So 11 wrong tries from the thief's session lock the owner out of both, and changing the password is how other sessions end. The thief can repeat it every window until the session expires (30 days). Fix: count failures per session, with a higher per-user ceiling | `src/auth/accounts.ts:367-370`, `:419` | verified (probe) | Ethan | #349, **fixed** in #353: each session has its own count (10 per 15 min), and the account's ceiling is 30, so one session can't lock the owner out |
+| N5 | **The CI secret scan and the pre-push hook never scan what a merge commit itself adds** (no `-m`). A secret pasted while resolving a conflict in GitHub's web editor, where no hooks run, passes CI and the merge queue. Fix: add `-m` to the three `--log-opts`, and a merge case to `scripts/test-hooks.sh` | `.github/workflows/ci.yml:40-41,45`, `.githooks/pre-push:28` | verified (scratch repo) | Jacky | #348, **fixed** in #356: `-m` in all three scans, with hook tests for a merge |
+| N6 | **CODEOWNERS isn't enforced.** The ruleset on `main` has `require_code_owner_review: false`, although `.github/CODEOWNERS` says it's on, so database and auth PRs don't need an owner's approval. The secret-scanning setup (`.gitleaks.toml`, `.gitleaksignore`, `.githooks/`, `.github/`) has no owner, and a PR's scan uses that PR's own config. Fix: turn on code-owner review in the ruleset, and add those paths to CODEOWNERS | `main` ruleset (`gh api …/rules/branches/main`), `.github/CODEOWNERS:1-2` | verified (`gh api`) | Jacky | #348, **partly fixed** in #356: CODEOWNERS now covers `.gitleaks.toml`, `.gitleaksignore`, `.githooks/` and `.github/`. The ruleset still has code-owner review off |
+| N7 | **`dailyStatsAction` isn't rate-limited** (it has a `TODO(#85)`). Each call is a lookup, a decrypt and two aggregate queries; 200 calls in 1.1 s from one player all succeeded. Fix: call `checkActionLimits` first | `src/app/daily/actions.ts:23` | verified (probe) | Jacky | #348, open (fix in PR #355) |
+| N8 | **Game rows are never deleted.** Without a cookie, every start makes a new anonymous owner and row, limited only by the start rate (300 an hour per address, each IPv6 /64 separately). That's about 7,000 rows (~1.2 KB each) a day per address, toward Neon's storage limit, after which writes fail. Fix: sweep untouched anonymous games after some days, with the other sweepers | `src/server/sweep.ts:43-46` | verified (code) | Jacky | #348, open (fix in PR #355) |
+| N9 | **Login names are shown to logged-out visitors on `/leaderboard`, and sign-up doesn't say so.** Usernames are also login names, so the board lists real accounts to guess passwords for (the login limits still apply). #62 left this open (`LEADERBOARD_PUBLIC`). Fix: a notice at sign-up, an opt-out, or display names | `src/server/leaderboard.ts:19`, `src/components/account/AccountForm.tsx:60` | verified (code) | Ethan | #349, open |
+| N10 | **Game states saved before encryption are still read as plain JSON** when `state_encrypted` is NULL, which the schema allows. So someone with database write access but no key could plant a game state without failing GCM's check (probe, on our own game). They could already edit the plain `total` and `game_rounds` columns. Fix: once `db:encrypt-games` has run on every tier, drop the column and the fallback, as `schema.ts:314-319` plans | `src/db/games.ts:137-140`, `src/db/schema.ts:367` | verified (probe) | Ethan | #349 (related: #165), open |
+| N11 | **`"use cache"` functions can be called directly as Server Actions, with any argument.** Called with a future date, the credits one returned the photo credits (source and Commons link) of every scheduled daily; the daily-intro one returns any future day's theme, and the leaderboard one any day's top 10. Not reachable today: their ids are salted per build and appear in no page, payload or client chunk (checked). Fix: inside each cached function, refuse a date after today (`dailyDateAt(new Date())`) | `src/server/credits.ts:21-25`, `src/server/daily.ts:41`, `src/server/leaderboard.ts:59` | verified (probe) | Joseph | #350, **fixed** in #354: each cached function refuses a date after today, without reading the database |
+| N12 | **A symlinked `content` folder isn't git-ignored.** `/content/`, with its trailing slash, only matches a real folder, and TECHNICAL.md suggests a symlink. `git add -A` would commit the link: its target path, not the answers. `.vercelignore` has the same pattern (suspected). Fix: `/content` and `content`, without the slash | `.gitignore:32`, `.vercelignore:23` | verified (scratch clone) | Jacky | #348, **fixed** in #356: `/content` and `content`, without the slash |
 
 ### Info (no issue needed)
 
@@ -87,10 +107,10 @@ Of the Checkpoint 2 audit's 26 findings, **23 are fixed**, **2 are partly fixed*
 - **N20.** `.vercelignore` doesn't list `test-results/` or `playwright-report/`. A CLI deploy after a smoke-test run would upload them, and `playwright.smoke.config.ts:12-14` notes that the bypass header lands in `test-results/`.
 - **N21.** The answer-leak check's error message quotes the answer (`src/game/packs.ts:269`), and `db:seed` and the picker's export print it. Pasted into an issue, that's the risk L12 fixed.
 - **N22.** Docs that don't match the code, for the people who write them:
-  - `SECRETS.md` on `main` leaves out `CRON_SECRET` and that the master key also encrypts game states, and points to a `README.txt`. PR #344 corrects all three.
+  - `SECRETS.md` on `main` leaves out `CRON_SECRET` and that the master key also encrypts game states, and points to a `README.txt`. Corrected in #344 (merged).
   - `ENCRYPTION.md:25` says that off Vercel, `Secure` is set only on HTTPS. The code also sets it when the header is missing, which is safer.
   - `TECHNICAL.md:135,195` give Neon's free storage as 0.5 GB; Neon's plans page now says 1 GB per project, as `COST-CONTROLS.md` does. `TECHNICAL.md:241` says the seed still prints query parameters, which #110 fixed.
-  - The `TimedRound.tsx` comment in N1.
+  - The `TimedRound.tsx` comment in N1 (corrected, #347).
 
 ### Status of the Checkpoint 2 findings
 
@@ -100,7 +120,7 @@ Of the Checkpoint 2 audit's 26 findings, **23 are fixed**, **2 are partly fixed*
 | M2 | Expired rows never deleted; a long username gave a 500 | **Fixed** (#154). A daily cron (04:17 UTC, `vercel.json`) deletes expired sessions and rate-limit rows. It only runs if `CRON_SECRET` is set in production; the route refuses every call otherwise |
 | M3 | Typed usernames stored in plain text | **Fixed** (#129). Every login, sign-up and account key is an HMAC (database scan) |
 | M4 | Game state and game creation unbounded | **Fixed** (#85, #209): 50 wrong guesses per round, 10 unfinished games per pack, and start and action limits per player and per address (probe). Free wrong guesses are now N3 |
-| M5 | Query strings skip the image cache | **Partly fixed.** `?x=1` is a 404 without a database read, but encoded paths and a bare `?` get past it (N2) |
+| M5 | Query strings skip the image cache | **Fixed** (#83, #352). Any query string and any percent-encoded spelling is a 404 without a database read (N2) |
 | M6 | The CDN may not cache images | **Fixed** in code (#83): `CDN-Cache-Control` is sent (probe). `x-vercel-cache: HIT` on an `/img` response is still to confirm on a deploy |
 | M7 | No security headers | **Fixed** (#137). CSP, HSTS, `X-Frame-Options`, nosniff and Referrer-Policy on pages, static files, `/img`, 404s, action responses and the cron route, locally and on production (checked Dec 2); no `X-Powered-By` |
 | M8 | `/daily` ran uncached queries | **Fixed** in code (cached per date); may not hold on Vercel (N14) |
@@ -168,8 +188,8 @@ Info notes and open issues:
 ### Course requirements this audit touches
 
 - **Encryption** of user data beyond Neon at rest: done for every user field (M9). Leftovers: N10 and #165. `ENCRYPTION.md` is written by a person.
-- **Cost controls:** every handler that writes or costs per call is rate-limited per player and per address, except `dailyStatsAction` (N7). Expired sessions and rate-limit rows are swept daily (M2), but game rows aren't (N8). The image route has one gap (N2). `COST-CONTROLS.md` is written by a person.
-- **Secret stewardship:** hooks on by default (L10), a CI scan, and rules for Neon passwords and our keys. Gaps: N5, N6, N18. `SECRETS.md` is written by a person.
+- **Cost controls:** every handler that writes or costs per call is rate-limited per player and per address, except `dailyStatsAction` (N7). Expired sessions and rate-limit rows are swept daily (M2), but game rows aren't (N8). The image route's gap (N2) is fixed (#352). `COST-CONTROLS.md` is written by a person.
+- **Secret stewardship:** hooks on by default (L10), a CI scan, and rules for Neon passwords and our keys. Gaps: N6's ruleset setting and N18. N5 is fixed (#356). `SECRETS.md` is written by a person.
 - **Encryption in transit:** TLS to the database is enforced, and every response sends HSTS.
 - **Fair play:** the timed reveal is honor-system by decision (N1, #254); N3 is the scripted version.
 
