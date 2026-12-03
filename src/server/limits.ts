@@ -153,6 +153,15 @@ export const LOBBY_CAPS = {
 /** How long an upload waits to be made into a lobby before the sweep deletes it. */
 export const UPLOAD_MAX_AGE_MS = DAY;
 
+/**
+ * How long an anonymous game (not a lobby's) is kept after it was last
+ * played before the sweep deletes it (audit N8, #348): a week, so a player
+ * who leaves a game for a few days can still come back to it. Anonymous games
+ * count for no leaderboard or streak, and the daily stats only compare the
+ * day just played, so nothing else needs them (`deleteStaleAnonymousGames`).
+ */
+export const ANON_GAME_MAX_AGE_MS = 7 * DAY;
+
 export type LobbyLimitKind = "uploads" | "creates" | "lookups" | "reports" | "manage";
 
 /**

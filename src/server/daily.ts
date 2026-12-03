@@ -14,7 +14,7 @@ import { GameNotFoundError, resumeDaily, startOrResumeDaily } from "@/game/serve
 
 import { deps, requestIpHash } from "./games";
 import { errorSummary } from "./error-summary";
-import { checkStartLimits } from "./limits";
+import { checkActionLimits, checkStartLimits } from "./limits";
 import { currentOrNewOwner, currentOwner } from "./owner";
 
 /** The day `now` is in: one rule, `DEFAULT_DAILY_RESET` (#63, decided in #58). */
@@ -120,8 +120,13 @@ export async function loadTodaysDailyGame(now = new Date()): Promise<GameResult 
  * finished after it still has stats), or `null` (not started, still playing,
  * or no owner cookie). Scoped to the caller's own game: no game id is taken,
  * and a date only ever finds this owner's game. Aggregates only.
+ *
+ * Counts toward the game action limits, per owner and per IP, like loading a
+ * game (#85, audit N7 in #348): each call is a lookup, a decryption and two
+ * aggregate queries. Over a limit it throws `RateLimitedError` before any of
+ * them run.
  */
-export async function loadDailyStats(date: unknown): Promise<DailyStats | null> {
+export async function loadDailyStats(date: unknown, now = new Date()): Promise<DailyStats | null> {
   if (typeof date !== "string") return null;
   // A real calendar date only: "2026-02-30" matches YYYY-MM-DD, but Postgres
   // can't cast it to a date and the query would throw.
@@ -133,6 +138,7 @@ export async function loadDailyStats(date: unknown): Promise<DailyStats | null> 
   const owner = await currentOwner();
   if (owner === null) return null;
   const db = getDb();
+  await checkActionLimits(db, owner, await requestIpHash(), now);
   const game = await deps(db).games.findDaily(owner, date);
   if (game === null || !game.state.finished) return null;
   return getDailyStats(db, game.id);

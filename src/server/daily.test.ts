@@ -42,6 +42,15 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ "x-forwarded-proto": "https", ...state.headers }),
 }));
 
+// The real stats queries, watched, so a rate-limited call can be shown not to run them (audit N7, #348).
+const { getDailyStats } = vi.hoisted(() => ({ getDailyStats: vi.fn() }));
+vi.mock("@/db/daily-stats", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/db/daily-stats")>();
+  getDailyStats.mockImplementation(actual.getDailyStats);
+  return { ...actual, getDailyStats };
+});
+
+const { RateLimitedError } = await import("@/game/game-result");
 const { startTodaysDaily, loadTodaysDailyGame, loadDailyIntro, loadDailyStats } = await import("./daily");
 const { actOnGame, startPracticeGame } = await import("./games");
 const { GAME_LIMITS } = await import("./limits");
@@ -246,6 +255,27 @@ describe("the daily on the server", () => {
     for (const date of ["2026-02-30", "2026-13-01", "2026-11-00", "0000-01-01"]) {
       await expect(loadDailyStats(date)).resolves.toBeNull();
     }
+  }, 60_000);
+
+  it("counts stats toward the game action limits: over one, it throws before any stats query (audit N7, #348)", async () => {
+    await cutPuzzleImages(db, PUZZLES, (p) => join(root, "public", "puzzles", p.imageUrl.replace("images/", "")));
+    let view = ok(await startTodaysDaily(NOV1, BEFORE_MIDNIGHT));
+    for (const puzzle of PUZZLES) {
+      view = ok(await actOnGame(view.gameId, { type: "start" }, view.revision));
+      view = ok(await actOnGame(view.gameId, { type: "guess", guess: puzzle.answer }, view.revision));
+      view = ok(await actOnGame(view.gameId, { type: "next" }, view.revision));
+    }
+    expect(view.finished).toBe(true);
+    const now = new Date();
+    getDailyStats.mockClear();
+    expect(await loadDailyStats(NOV1, now)).not.toBeNull();
+    expect(getDailyStats).toHaveBeenCalledOnce();
+
+    // This player's action counter is at the limit (the moves above count too).
+    await pg.query("UPDATE rate_limits SET count = $1 WHERE key LIKE 'game:action:owner:%'", [GAME_LIMITS.actionsPerOwner.max]);
+    getDailyStats.mockClear();
+    await expect(loadDailyStats(NOV1, now)).rejects.toBeInstanceOf(RateLimitedError);
+    expect(getDailyStats).not.toHaveBeenCalled();
   }, 60_000);
 });
 

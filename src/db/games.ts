@@ -386,6 +386,36 @@ export async function ensurePackRow(db: Db, pack: Pick<Pack, "id" | "kind" | "ti
     .onConflictDoNothing({ target: packs.id });
 }
 
+/**
+ * Deletes anonymous games (`anon_owner_hash` set, no `user_id`) last saved
+ * before `before`, with their rounds (`game_rounds` cascades). Returns how
+ * many. Run by the daily sweep (audit N8, #348): a client without a cookie
+ * is a new anonymous owner on every start, so these rows would otherwise grow
+ * for ever.
+ *
+ * Never a signed-in player's game. Lobby games are left alone: they count
+ * toward the owner's "plays" for as long as the lobby lives, and
+ * `purgeDeadLobbies` deletes them with the lobby. Anonymous games count for
+ * no leaderboard or streak, and the daily stats only ever compare the day just
+ * played, so an anonymous game untouched for days is only needed to resume
+ * it, which its owner has given up on. There's no anonymous-owner table: the
+ * owner is only the hash on the game row, so nothing else is left behind.
+ *
+ * One statement, no index on `updated_at`: a sequential scan of `games` once a
+ * day, which is cheap at this size.
+ */
+export async function deleteStaleAnonymousGames(db: Db, before: Date): Promise<number> {
+  const removed = await db.execute(sql`
+    DELETE FROM games g
+    WHERE g.user_id IS NULL
+      AND g.anon_owner_hash IS NOT NULL
+      AND g.updated_at < ${before.toISOString()}::timestamptz
+      AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.id = g.pack_id AND p.kind = 'lobby')
+    RETURNING g.id
+  `);
+  return rowsOf(removed).length;
+}
+
 /** What `startPracticeGame` needs to apply the unfinished-games cap (#85). */
 export type UnfinishedGames = {
   /** How many of the owner's games of this pack aren't finished. */
