@@ -7,6 +7,7 @@
 // source).
 
 import type { DailyStats } from "@/game/daily-result";
+import { RateLimitedError } from "@/game/game-result";
 import { loadDailyStats, startTodaysDaily, type DailyStartResult } from "@/server/daily";
 import { errorSummary } from "@/server/error-summary";
 
@@ -18,12 +19,15 @@ export async function startDailyAction(date: unknown): Promise<DailyStartResult>
 /**
  * How the player's finished daily of `date` compares with everyone else's who
  * played that day, image by image. `null` until it's finished. Only ever the
- * caller's own game. TODO(#85): rate-limit with the other daily actions.
+ * caller's own game. Counts toward the game action limits (#85, audit N7 in
+ * #348). Over a limit it's `null` too, which the result screen already shows
+ * as "Stats aren't available right now", and it isn't logged as an error.
  */
 export async function dailyStatsAction(date: unknown): Promise<DailyStats | null> {
   try {
     return await loadDailyStats(date);
   } catch (error) {
+    if (error instanceof RateLimitedError) return null;
     // One line without the query's parameters (the owner's id or hash, #60).
     console.error(`Couldn't load the daily stats: ${errorSummary(error)}`);
     return null;

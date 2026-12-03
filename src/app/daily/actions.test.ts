@@ -1,7 +1,11 @@
 // The daily's Server Actions (#58) with the server side stubbed: a failed
-// stats query is logged without its parameters (#60).
+// stats query is logged without its parameters (#60), and a rate-limited one
+// is just `null` (#348). That the limit is checked before the stats queries
+// run is in src/server/daily.test.ts.
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { RateLimitedError } from "@/game/game-result";
 
 const { loadDailyStats } = vi.hoisted(() => ({ loadDailyStats: vi.fn() }));
 vi.mock("@/server/daily", () => ({ loadDailyStats, startTodaysDaily: vi.fn() }));
@@ -38,5 +42,14 @@ describe("dailyStatsAction", () => {
     expect(printed).toMatch(/^Couldn't load the daily stats: .*Failed query/);
     expect(printed).toContain("22P02");
     for (const value of [OWNER_HASH, GAME_ID]) expect(printed).not.toContain(value);
+  });
+
+  it("returns null over a rate limit, without logging an error (audit N7, #348)", async () => {
+    loadDailyStats.mockRejectedValueOnce(new RateLimitedError("actionsPerOwner"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await dailyStatsAction("2026-11-01")).toBeNull();
+
+    expect(log).not.toHaveBeenCalled();
   });
 });

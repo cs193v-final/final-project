@@ -6,11 +6,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RATE_LIMITS } from "@/auth/accounts";
-import { GAME_LIMITS, LOBBY_LIMITS, UPLOAD_MAX_AGE_MS } from "@/server/limits";
+import { ANON_GAME_MAX_AGE_MS, GAME_LIMITS, LOBBY_LIMITS, UPLOAD_MAX_AGE_MS } from "@/server/limits";
 import type { PgDb } from "@/db/accounts";
 
-const { deleteExpiredSessions, deleteExpiredRateLimits, purgeDeadLobbies, deleteStaleUploads, getDb } = vi.hoisted(() => ({
+const { deleteExpiredSessions, deleteExpiredRateLimits, purgeDeadLobbies, deleteStaleUploads, deleteStaleAnonymousGames, getDb } = vi.hoisted(() => ({
   deleteExpiredSessions: vi.fn(),
+  deleteStaleAnonymousGames: vi.fn(),
   deleteExpiredRateLimits: vi.fn(),
   purgeDeadLobbies: vi.fn(),
   deleteStaleUploads: vi.fn(),
@@ -18,6 +19,7 @@ const { deleteExpiredSessions, deleteExpiredRateLimits, purgeDeadLobbies, delete
 }));
 vi.mock("@/db/accounts", () => ({ deleteExpiredSessions, deleteExpiredRateLimits }));
 vi.mock("@/db/lobbies", () => ({ purgeDeadLobbies, deleteStaleUploads }));
+vi.mock("@/db/games", () => ({ deleteStaleAnonymousGames }));
 vi.mock("@/db", () => ({ getDb }));
 
 const { isAuthorizedCron, RATE_LIMIT_MAX_AGE_MS, sweepExpired, sweepResponse } = await import("./sweep");
@@ -33,6 +35,7 @@ beforeEach(() => {
   deleteExpiredRateLimits.mockReset().mockResolvedValue(7);
   purgeDeadLobbies.mockReset().mockResolvedValue(2);
   deleteStaleUploads.mockReset().mockResolvedValue(4);
+  deleteStaleAnonymousGames.mockReset().mockResolvedValue(5);
   getDb.mockReset().mockReturnValue(fakeDb);
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -67,7 +70,7 @@ describe("isAuthorizedCron", () => {
 
 describe("sweepExpired", () => {
   it("sweeps sessions expired by now and rate-limit rows older than the longest window", async () => {
-    expect(await sweepExpired(fakeDb, NOW)).toEqual({ sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4 });
+    expect(await sweepExpired(fakeDb, NOW)).toEqual({ sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4, anonGames: 5 });
     expect(deleteExpiredSessions).toHaveBeenCalledWith(fakeDb, NOW);
     expect(deleteExpiredRateLimits).toHaveBeenCalledWith(fakeDb, new Date(NOW.getTime() - RATE_LIMIT_MAX_AGE_MS));
   });
@@ -76,6 +79,12 @@ describe("sweepExpired", () => {
     await sweepExpired(fakeDb, NOW);
     expect(purgeDeadLobbies).toHaveBeenCalledWith(fakeDb, NOW);
     expect(deleteStaleUploads).toHaveBeenCalledWith(fakeDb, new Date(NOW.getTime() - UPLOAD_MAX_AGE_MS));
+  });
+
+  it("deletes anonymous games last played more than a week ago (audit N8, #348)", async () => {
+    expect(ANON_GAME_MAX_AGE_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    await sweepExpired(fakeDb, NOW);
+    expect(deleteStaleAnonymousGames).toHaveBeenCalledWith(fakeDb, new Date(NOW.getTime() - ANON_GAME_MAX_AGE_MS));
   });
 
   it("keeps every rate-limit row whose window could still be open, login, game and lobby limits alike (#85, #67)", () => {
@@ -112,7 +121,7 @@ describe("sweepResponse", () => {
     const response = await sweepResponse(`Bearer ${SECRET}`, SECRET, connect, NOW);
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ deleted: { sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4 } });
+    expect(await response.json()).toEqual({ deleted: { sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4, anonGames: 5 } });
     expect(connect).toHaveBeenCalledOnce();
     expect(deleteExpiredSessions).toHaveBeenCalledWith(fakeDb, NOW);
     expect(deleteExpiredRateLimits).toHaveBeenCalledWith(fakeDb, new Date(NOW.getTime() - RATE_LIMIT_MAX_AGE_MS));
@@ -153,7 +162,7 @@ describe("GET /api/cron/sweep", () => {
     vi.stubEnv("CRON_SECRET", SECRET);
     const response = await get(`Bearer ${SECRET}`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ deleted: { sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4 } });
+    expect(await response.json()).toEqual({ deleted: { sessions: 3, rateLimits: 7, lobbies: 2, lobbyUploads: 4, anonGames: 5 } });
     expect(deleteExpiredSessions).toHaveBeenCalledOnce();
     expect(deleteExpiredRateLimits).toHaveBeenCalledOnce();
   });
