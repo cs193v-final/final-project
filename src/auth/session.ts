@@ -84,9 +84,10 @@ export async function getCurrentUserOrLoggedOut(): Promise<PublicUser | null> {
 /**
  * The session cookie's token, if it's shaped like one we issue. Anything else
  * (garbage, a tampered value) is logged out without a query. After this, it's
- * request time.
+ * request time. Exported for the account actions' per-session limit (#349),
+ * which only ever stores a keyed hash of it.
  */
-async function requestSessionToken(): Promise<string | null> {
+export async function requestSessionToken(): Promise<string | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!isToken(token)) return null;
   // Cache Components: reading the clock needs an explicit "this is request

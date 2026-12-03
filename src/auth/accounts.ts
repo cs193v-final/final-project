@@ -46,6 +46,7 @@ const PURPOSE = {
   loginDevice: "rate-limit.login-device",
   ip: "rate-limit.ip",
   accountUser: "rate-limit.account-user",
+  accountSession: "rate-limit.account-session",
   device: "login.device",
 } as const;
 
@@ -105,16 +106,23 @@ export const RATE_LIMITS = {
   registerPerIp: { max: 5, windowMs: 60 * 60 * 1000 },
   // Changing the password or deleting the account (#234), which both check
   // the current password: a stolen session mustn't mean unlimited guesses.
-  accountPerUser: { max: 10, windowMs: 15 * 60 * 1000 },
+  // Each session has its own count, so a thief's wrong tries stop the thief's
+  // session and not the owner's (final audit N4, #349). The account's own
+  // ceiling is higher: one session can't reach it, so one stolen session
+  // can't lock the owner out of the two things that end it.
+  accountPerSession: { max: 10, windowMs: 15 * 60 * 1000 },
+  accountPerUser: { max: 30, windowMs: 15 * 60 * 1000 },
   accountPerIp: { max: 30, windowMs: 15 * 60 * 1000 },
 } as const;
 
 /**
  * Where a request came from. `ip` may be null (unknown); it's only ever stored
  * hashed. `device` is the browser's device-token cookie, if it sent one
- * (untrusted until `isDeviceTokenFor` says otherwise).
+ * (untrusted until `isDeviceTokenFor` says otherwise). `session` is the
+ * session token the request is logged in with, for the account actions'
+ * per-session limit; it's only ever stored as a keyed hash.
  */
-export type RequestInfo = { ip: string | null; now: Date; device?: string | null };
+export type RequestInfo = { ip: string | null; now: Date; device?: string | null; session?: string | null };
 
 /**
  * The database, or a function that returns it. Input is validated before the
@@ -149,6 +157,8 @@ export const loginUserKey = (vault: Vault, username: string) =>
   `login:user:${vault.blindIndex(PURPOSE.loginUser, usernameKey(username))}`;
 /** The rate-limit key for one account's password changes and deletes (#234), by user id. */
 export const accountUserKey = (vault: Vault, userId: string) => `account:user:${vault.blindIndex(PURPOSE.accountUser, userId)}`;
+/** The rate-limit key for one session's password changes and deletes (#349), a keyed hash of its token. */
+export const accountSessionKey = (vault: Vault, token: string) => `account:session:${vault.blindIndex(PURPOSE.accountSession, token)}`;
 /** The rate-limit key of one device token, a keyed hash of its random part. Only for a token `isDeviceTokenFor` accepted. */
 export const loginDeviceKey = (vault: Vault, token: string) =>
   `login:device:${vault.blindIndex(PURPOSE.loginDevice, token.split(".")[0] ?? "")}`;
@@ -335,9 +345,9 @@ export async function login(
 }
 
 // Changing the password and deleting the account (#234). Both need the
-// current password, are counted per account and per address before it's
-// checked (like login), and act on the logged-in user's id, never on a name
-// from the form.
+// current password, are counted per address, per session and per account
+// before it's checked (like login), and act on the logged-in user's id, never
+// on a name from the form.
 
 const WRONG_PASSWORD = "That isn't your current password.";
 const GONE = "Your account couldn't be found. Please log in again.";
@@ -350,7 +360,16 @@ export type ChangePasswordResult = Started | { ok: false; reason: "invalid"; err
 export type DeleteAccountErrors = { current?: string; confirm?: string };
 export type DeleteAccountResult = { ok: true } | { ok: false; reason: "invalid"; errors: DeleteAccountErrors } | CheckFailure;
 
-/** Counts the attempt, then checks `current` against the user's stored hash. */
+/**
+ * Counts the attempt, then checks `current` against the user's stored hash.
+ *
+ * The session's count comes before the account's, and a session over its
+ * limit stops there without adding to the account's (as an address does at
+ * login). So a stolen session's wrong tries end with that session blocked,
+ * and the owner, on another session, can still change the password, which is
+ * what ends the stolen one (final audit N4, #349). A request with no session
+ * token is held to the per-session number on the account's count.
+ */
 async function checkCurrentPassword(
   db: PgDb,
   vault: Vault,
@@ -364,7 +383,14 @@ async function checkCurrentPassword(
       return { ok: false, reason: "rate-limited", message: RATE_LIMITED };
     }
   }
-  const { max, windowMs } = RATE_LIMITS.accountPerUser;
+  if (req.session) {
+    const { max, windowMs } = RATE_LIMITS.accountPerSession;
+    if ((await hitRateLimit(db, accountSessionKey(vault, req.session), windowMs, req.now)) > max) {
+      return { ok: false, reason: "rate-limited", message: RATE_LIMITED };
+    }
+  }
+  const { windowMs } = RATE_LIMITS.accountPerUser;
+  const max = req.session ? RATE_LIMITS.accountPerUser.max : RATE_LIMITS.accountPerSession.max;
   if ((await hitRateLimit(db, accountUserKey(vault, userId), windowMs, req.now)) > max) {
     return { ok: false, reason: "rate-limited", message: RATE_LIMITED };
   }
@@ -417,6 +443,7 @@ export async function changePassword(
   // waited for that insert to commit, so this sees it (see insertSession).
   await deleteUserSessions(db, userId);
   await clearRateLimit(db, accountUserKey(vault, userId));
+  if (req.session) await clearRateLimit(db, accountSessionKey(vault, req.session));
   const started = await startSession(db, vault, checked.user, passwordHash, req.now);
   return started ?? { ok: false, reason: "wrong-credentials", message: WRONG_PASSWORD };
 }
@@ -458,6 +485,7 @@ export async function deleteAccount(
   // Other rate-limit rows are keyed hashes and expire on their own; these
   // two would otherwise linger for a window.
   await clearRateLimit(db, accountUserKey(vault, userId));
+  if (req.session) await clearRateLimit(db, accountSessionKey(vault, req.session));
   await clearRateLimit(db, loginUserKey(vault, checked.user.username));
   return { ok: true };
 }
