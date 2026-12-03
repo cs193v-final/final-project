@@ -2,17 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createEffect, DEFAULT_EFFECT, frameSize, type Effect, type EffectName, type Pixels } from "@/game/effects";
+import { preloadPhoto } from "./photo-preload";
 
 /**
  * Decodes the photo at `src` and reads its pixels at full size, the way the
  * AI solver reads the same stored photo with sharp. Rejects if it doesn't
- * load or the browser can't read it.
+ * load or the browser can't read it. A photo the ready screen already loaded
+ * (#279) isn't downloaded or decoded again.
  */
 export async function loadPhotoPixels(src: string): Promise<Pixels> {
-  const image = new Image();
-  image.decoding = "async";
-  image.src = src;
-  await image.decode();
+  const image = await preloadPhoto(src);
   const { naturalWidth: width, naturalHeight: height } = image;
   const canvas = document.createElement("canvas");
   canvas.width = width;

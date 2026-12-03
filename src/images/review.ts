@@ -241,8 +241,19 @@ export type ExportResult = { file: string; packId: string; photos: number };
  * turned upright first so a photo shot sideways stays the right way up.
  * Exporting the same theme again keeps its pack id, so a re-export updates the
  * pack instead of making a second one.
+ *
+ * Photos found with two-stage downloads (#327) may only have a preview so
+ * far: `fetchOriginal` downloads the pack's missing originals first (the review
+ * server passes `originals.ts`). Only the pack's photos, which are approved:
+ * the checks run before anything is downloaded.
  */
-export async function exportPack(contentDir: string, themeDir: string, theme: string, request: ExportRequest): Promise<ExportResult> {
+export async function exportPack(
+  contentDir: string,
+  themeDir: string,
+  theme: string,
+  request: ExportRequest,
+  { fetchOriginal }: { fetchOriginal?: (candidate: Candidate) => Promise<unknown> } = {},
+): Promise<ExportResult> {
   if (!THEME_PATTERN.test(theme)) throw new Error("bad theme folder name");
   const file = join(contentDir, `${theme}.json`);
   let packId = newPackId();
@@ -253,6 +264,13 @@ export async function exportPack(contentDir: string, themeDir: string, theme: st
   }
   const candidates = reviewedCandidates(themeDir);
   const content = buildContent(candidates, request, packId);
+  const missing = request.puzzleIds.flatMap((id) => candidates.filter((c) => c.id === id && !existsSync(join(themeDir, c.file))));
+  if (missing.length > 0) {
+    if (fetchOriginal === undefined) {
+      throw new Error(`the full-size photo of ${missing.map((c) => c.id).join(", ")} isn't downloaded yet: run npm run images:fetch-approved -- --theme ${theme}`);
+    }
+    await Promise.all(missing.map((c) => fetchOriginal(c)));
+  }
   const photoDir = join(contentDir, "photos", packId);
   mkdirSync(photoDir, { recursive: true });
   for (const puzzle of content.puzzles) {

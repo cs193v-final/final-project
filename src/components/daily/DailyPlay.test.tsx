@@ -85,7 +85,7 @@ describe("DailyPlay", () => {
     render(<DailyPlay intro={INTRO} initial={moved} start={server.start} act={server.act} get={server.get} loadStats={server.stats} />);
     expect(screen.queryByRole("heading", { name: "Today: Fruit" })).not.toBeInTheDocument();
     expect(await screen.findByText("Image 1 of 2")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("“zebra” isn't it (1 wrong guess). Keep going.");
+    expect(screen.getByRole("status")).toHaveTextContent("Not it: “zebra” (1 wrong guess). Keep going.");
   });
 
   it("after the last image shows the result with no Play again, Share, Home, and asks for that day's stats", async () => {
@@ -101,6 +101,8 @@ describe("DailyPlay", () => {
     }
 
     expect(await screen.findByText(/That's today's challenge\./u)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Daily complete" })).toBeInTheDocument();
+    expect(screen.queryByText("Practice complete")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Play again" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Share result" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");

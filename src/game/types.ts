@@ -34,7 +34,8 @@ export type Puzzle = {
   /**
    * Beat the AI by solve time (#257, PROPOSAL, added by Darian): seconds after
    * the round's clock starts when the AI solver's top guess was first the
-   * answer, watching this puzzle's effect (`npm run db:solve-ai`). Missing =
+   * answer and stayed it on the next frame (#342), watching this puzzle's
+   * effect (`npm run db:solve-ai`). Missing =
    * it never got it, or the solver hasn't run yet. Replaces `aiSolvedLevel`
    * once rounds no longer have levels.
    */
@@ -69,7 +70,8 @@ export type GuessOutcome =
 /**
  * Owner: Jacky. Timed rounds (#255): ready → (start) playing → correct |
  * timedOut → (next) the next puzzle's ready. `ready` is before the clock
- * starts (no photo yet); `timedOut` is a round that reached the time limit.
+ * starts (the photo is loading, not shown, #279); `timedOut` is a round that
+ * reached the time limit.
  */
 export type RoundState = "ready" | "playing" | "correct" | "timedOut";
 
@@ -164,9 +166,10 @@ export type GameAction =
   | { type: "next" };
 
 /**
- * Owner: Jacky (`aiSolvedLevel`: Darian). PROPOSAL (#54; timed rounds, #255).
+ * Owner: Jacky (`aiSolvedSeconds`: Darian). PROPOSAL (#54; timed rounds, #255).
  * Everything the browser may see about the current puzzle. No answer until
- * the round is over, and no photo until its clock has started.
+ * the round is over. The photo's URL is sent from `ready` on, so the browser
+ * can load it before the clock starts (#279); the ready screen never shows it.
  */
 export type PublicRound = {
   position: number; // 1-based
@@ -183,14 +186,25 @@ export type PublicRound = {
    * score it with `scoreAt`, as max(0, t).
    */
   elapsedSeconds: number | null;
-  /** The full photo, only once the round has started (never while `ready`). The browser draws `effect` over it. */
+  /**
+   * The current round's full photo, in every state (#279: also while `ready`,
+   * so the browser loads and decodes it before Start round; it isn't shown
+   * until the clock runs). The browser draws `effect` over it. Optional for
+   * views stored or built before #279.
+   */
   imageSrc?: string;
   effect: PuzzleEffect; // the puzzle's effect, or `DEFAULT_EFFECT` (server-game.ts) while none is chosen (#258)
   /** Opaque per-puzzle seed for effects that need one (the tiles' order, #257): the puzzle id, which is opaque (#52). */
   seed: string;
   focus: { x: number; y: number }; // `Puzzle.reveal.focus`: where zoom, spotlight and swirl centre
   wrongGuesses: number; // counted, but they cost nothing
-  aiSolvedLevel: RevealLevel | null; // Darian (Beat the AI, #56); TODO(#257): switch to `Puzzle.aiSolvedSeconds` (merged in #194)
+  /**
+   * Darian (Beat the AI by solve time, #278): `Puzzle.aiSolvedSeconds`, the
+   * time the AI solver first got this photo, watching the same effect. Sent in
+   * every state, as a target to beat; it's a time, never the answer. Null = the
+   * AI never got it, or the solver hasn't run on it (lobby photos never have one).
+   */
+  aiSolvedSeconds: number | null;
   answer?: string; // only once the round is over (correct or timedOut)
   credit?: Puzzle["credit"]; // only once the round is over
 };
@@ -220,18 +234,18 @@ export type GameView = {
    */
   answers?: string[];
   /**
-   * Darian (Beat the AI, #66): once the whole game is finished, how many
-   * images the player beat the AI on. Not sent with timed rounds (#255) until
-   * it compares solve times (#257).
+   * Darian (Beat the AI, #66, by solve time #278): once the whole game is
+   * finished, how many photos the player beat the AI on. Counted on the
+   * server, so the browser never decides it.
    */
   beatAi?: BeatAiSummary;
 };
 
 /**
- * Owner: Darian. PROPOSAL (#66). A finished game against the AI: images the
- * player got right at an earlier view than the AI did, of the images the AI
- * has a result for (`aiSolvedLevel` not null). The rule is `aiVerdict` in
- * `beat-ai.ts`.
+ * Owner: Darian. PROPOSAL (#66, by solve time #278). A finished game against
+ * the AI: photos the player got right in less time than the AI did, of the
+ * photos the AI has a result for (`aiSolvedSeconds` not null). The rule is
+ * `aiVerdict` in `beat-ai.ts`.
  */
 export type BeatAiSummary = { beaten: number; played: number };
 

@@ -33,6 +33,13 @@ describe("npm run images:find", () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  it("lists the sources it can search, and rejects any other", () => {
+    expect(find().output).toMatch(/--source openverse\|nasa/u);
+    const { status, output } = find("--theme", "test", "--answers", "giraffe", "--source", "pexels", "--out", join(root, "content", "x"));
+    expect(status).toBe(1);
+    expect(output).toMatch(/--source must be openverse or nasa/u);
+  });
+
   it("rejects a bad number option", () => {
     const { status, output } = find("--theme", "test", "--answers", "x", "--per-answer", "0", "--out", join(root, "content", "x"));
     expect(status).toBe(1);

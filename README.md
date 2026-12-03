@@ -1,10 +1,55 @@
-# Final Project
+# Squint
 
-CS193V final project: **Zoom Out**, a daily image-guessing game.
+**Guess the picture. The less you see, the more you score.** Squint is a daily image-guessing game, our CS193V final project.
 
-**Live site:** https://final-project-theta-hazel.vercel.app (a three-image practice prototype; open **Start practice**). Setup steps are under [Running your own copy](#running-your-own-copy).
+**Play it:** https://final-project-theta-hazel.vercel.app
 
-**New to the project?** Read [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for what we're building, who owns what, and how the pieces fit together. Coding agents: see [AGENTS.md](AGENTS.md).
+<p align="center">
+  <img src="docs/screenshots/home.webp" width="240" alt="The home screen: the Squint title, a camera on a floating island, and the daily challenge with a Play today's button, then Stanford and Practice.">
+  <img src="docs/screenshots/round.webp" width="240" alt="A round four seconds in: the photo hidden behind a thermal-camera effect, 4,716 points if you guess now, 12 seconds left, and the line The AI got this at 11.5 s. Can you beat it?">
+  <img src="docs/screenshots/final.webp" width="240" alt="The final score: Practice complete, 20102 out of 30000, Sharp!, You beat the AI on 3 of 3, and each photo's points and time.">
+</p>
+
+<sub>Practice mode on a phone. The photo in the middle round is a giraffe by Luca Galuzzi, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Giraffe_Ithala_KZN_South_Africa_Luca_Galuzzi_2004.JPG) (CC BY-SA 2.5), under the thermal effect.</sub>
+
+## How it plays
+
+Press **Start round**: the photo appears behind an effect (pixelate, spotlight, thermal camera, swirl, zoom, tiles, kaleidoscope or shards) and clears up as the clock runs. Type what you think it is. A correct guess right away scores 10,000 points, and the score drops the longer you take. At 12 seconds the photo is clear and a correct guess still scores 100. At 15 seconds the round ends with 0. Wrong guesses cost nothing.
+
+The server checks every guess and keeps the score, and the answer only reaches the browser once the round is over.
+
+## Modes
+
+- **Daily challenge** (`/daily`): five photos from one theme, the same for everyone, one game a day. A new one starts at midnight Pacific. Share your result as spoiler-free text or as an image card.
+- **Stanford** (`/stanford`): campus spots, flags and mascots. Play as often as you like.
+- **Practice** (`/play`): three sample photos. Play as often as you like.
+- **Beat the AI** (every mode): an open-source image model (CLIP) watched each photo clear up ahead of time, frame by frame. The round shows when it named the photo ("The AI got this at 11.5 s. Can you beat it?"), and the final score counts how many you beat it on.
+- **Leaderboard** (`/leaderboard`): today's daily, the top 10, with how many photos each player beat the AI on. Anyone can look. Log in before you play to be on it and to see your own rank.
+- **Streaks:** how many days in a row you've played the daily, on the home screen and the daily result, once you're logged in.
+- **Accounts** (`/register`, `/login`, `/account`): a username and a password. You can change your password or delete your account. Usernames are stored encrypted.
+
+Every photo is openly licensed and credited, on its round and on `/credits` once it's been played. A person approved each one in our image picker. The game works with a keyboard and has a sound switch and an Animations switch, and it follows your system's Reduce motion setting.
+
+## Team
+
+| Who | What they owned |
+|---|---|
+| Darian (`darian07-o`) | The first six reveal effects and drawing them on the round screen; CLIP and Beat the AI (the solver, the target on each round, the count on the final score and the leaderboard); loading the photo before the clock starts; home and navigation; answer feedback; error pages; the security audit and `AI-EVALS.md`; the project brief |
+| Joseph (`Joseph-G-McD`) | Puzzle packs and the seed script; the daily challenge (intro, play, result and share); the image picker (find, download, review page and export); the kaleidoscope and shards effects, and the thermal effect's final look; the photo credits page; `ENCRYPTION.md` |
+| Ethan (`ethanyng`) | Accounts and encryption; scoring and the timed round screen (timer, live score, sounds, streak and speed badges); the leaderboard; the name and the Picture Island look; accessibility; the end-to-end tests; the daily's image card |
+| Jacky (`Hombobow`) | The database, its schema and migrations; server-side games and timed scoring on the server; rate limits; streaks; Stanford mode; CI, the secret-scanning hooks, Vercel and Neon, and deploys; `COST-CONTROLS.md` and `SECRETS.md` |
+
+## Docs
+
+- [PROJECT_BRIEF.md](PROJECT_BRIEF.md): what we built, who owns what, and how the pieces fit together.
+- [TECHNICAL.md](TECHNICAL.md): architecture, tools and services.
+- [SECRETS.md](SECRETS.md): every secret, where it lives and how to rotate it.
+- [ENCRYPTION.md](ENCRYPTION.md): what we encrypt and how.
+- [COST-CONTROLS.md](COST-CONTROLS.md): the services we use (all on free plans), their limits, and our rate limits.
+- [SECURITY-AUDIT.md](SECURITY-AUDIT.md): the security audit and what we fixed.
+- [AI-EVALS.md](AI-EVALS.md): how we evaluated the AI behind Beat the AI: CLIP's solve times and answer matching.
+- [`user-tests/`](user-tests/): notes from our user tests, one file per feature.
+- [AGENTS.md](AGENTS.md): rules for coding agents.
 
 ## Running your own copy
 
@@ -24,18 +69,41 @@ Steps for local development:
 1. `cp .env.example .env.local`
 2. Get the **dev** connection strings: from Jacky (sent privately, never in chat/issues/commits), or from the `final-project-dev` project in the Neon console ("Connect" → "Copy .env") if you have access.
 3. Paste them into `.env.local`. `DATABASE_URL` is the pooled URL (host contains `-pooler`), `DATABASE_URL_UNPOOLED` is the direct one, matching Neon's names.
+4. Fill in the rest of `.env.local` (every variable in `.env.example`):
+
+| Variable | Needed for local dev? | What it is |
+|---|---|---|
+| `DATABASE_URL` | yes | Pooled dev database URL: the app's queries |
+| `DATABASE_URL_UNPOOLED` | yes | Direct dev database URL: migrations and the `db:*` scripts |
+| `DATA_ENCRYPTION_KEY` | yes | Encrypts usernames and game states (#84). Make your own: `openssl rand -base64 32`, and keep a copy |
+| `TEST_USER_PASSWORD` | only for `db:test-user` | The password for your test user (below). Never a real password |
+| `RATE_LIMIT_HMAC_KEY` | no | Hashes IP addresses for rate limits (#85). Unset, each server process makes a random one. Required in preview and production |
+| `CRON_SECRET` | no | Bearer token for the daily expired-row sweep, `GET /api/cron/sweep` (#154). Unset, the route refuses every request. Set it only to call the route by hand |
+
+Preview and production have their own values of every variable, set only in Vercel.
 
 If a tool only reads `.env` (Prisma CLI, drizzle-kit, plain `dotenv`), point it at `.env.local` instead of creating a `.env`. Either way, git and `vercel deploy` both ignore `.env*` files.
 
 Preview and production credentials are **never** stored in files. Jacky (the deploy owner) sets them in Vercel with `vercel env add <NAME> <preview|production> --sensitive`.
 
-Schema and migrations (#47): the schema is `src/db/schema.ts` and the SQL migrations are in `drizzle/`. After changing the schema, run `npm run db:generate` and commit the new migration. `npm run db:migrate` applies migrations to the database in `DATABASE_URL_UNPOOLED` (your dev database from `.env.local` by default). Jacky applies them to preview and production; who runs what, and when, is in [TECHNICAL.md → Database](TECHNICAL.md#database-47).
+Schema and migrations (#47): the schema is `src/db/schema.ts` and the SQL migrations are in `drizzle/`. After changing the schema, run `npm run db:generate` and commit the new migration. `npm run db:migrate` applies migrations to the database in `DATABASE_URL_UNPOOLED` (your dev database from `.env.local` by default). Run it again whenever a pull brings a new file in `drizzle/`. Jacky applies them to preview and production; who runs what, and when, is in [TECHNICAL.md → Database](TECHNICAL.md#database-47).
 
 Puzzle content (#52): `npm run db:seed -- --dry-run` checks content files, and `npm run db:seed` loads the practice pack plus the private content in the git-ignored `content/` folder into your dev database. Get the private content with `gh repo clone cs193v-final/final-project-content content` (#196). Never commit daily, Stanford or lobby content. Details: [TECHNICAL.md → Content and the seed script](TECHNICAL.md#content-and-the-seed-script-52).
 
 Daily schedule check (#223): `npm run db:daily-check` (read-only) checks that every day from today (Pacific) through today + 14 days has a daily pack with puzzles; `npm run db:daily-check -- --through 2026-12-10` picks the last day. It prints only dates and counts, so the output is safe to paste in a public comment. Exit code 0 means every day is covered, 1 means gaps, 2 means it couldn't check.
 
+Per-pack scoring (#64): `npm run db:scoring -- show <pack-id>`, `set <pack-id> <json or file>` and `clear <pack-id>` change one pack's scoring without a redeploy. Details: [TECHNICAL.md → Database](TECHNICAL.md#database-47).
+
 Stanford mode (#65) plays the one pack of kind `"stanford"`. Put it in a content file in `content/` (e.g. `content/stanford.json`, with its photos next to it and a `credit` on every puzzle), check it with `npm run db:seed -- --dry-run content/stanford.json`, then load it with `npm run db:seed -- content/stanford.json`. Until it's loaded, `/stanford` says the mode is coming soon. A seed may bring only one Stanford pack; to replace it with a new pack id, seed the new one and Stanford mode plays the newest.
+
+**Making content: the image picker and Beat the AI (#56, #179, #180).** Only needed if you add puzzles. Everything these scripts write stays in the git-ignored `content/` folder (or outside the repo); each script's header comment has every option.
+1. `npm run clip:install` once: installs CLIP into `tools/clip/` (about 735 MB), separately from the app. Its first run downloads the model (about 610 MB) into `tools/clip/.cache/`.
+2. `npm run images:find -- --theme <theme> --answers "<answer>,<answer>"` downloads openly licensed candidate photos and their credits into `content/candidates/<theme>/`.
+3. `npm run images:review`, then open http://127.0.0.1:4180: pick each photo's effect and focus point, approve or reject it, and **Export pack** to `content/<theme>.json`.
+4. `npm run db:seed -- --dry-run`, then `npm run db:seed`, as above.
+5. `npm run db:solve-ai -- --dry-run`, then `npm run db:solve-ai`: CLIP plays every puzzle and stores the time it solved it in (`aiSolvedSeconds`, for Beat the AI). Without `--show-guesses` it prints only ids and times; with it, the output names answers, so don't paste it anywhere public.
+
+`npm run images:clip -- <photo> --answer "<answer>"` shows what CLIP makes of a single photo, and `npm run images:preview` cuts a photo into the older zoom levels (#57).
 
 **Your test user (#53).** Accounts are username and password; there's no email and no password reset. To create your own test user in the dev database, put `TEST_USER_PASSWORD=<a password you don't use anywhere else>` in `.env.local`, then run `npm run db:test-user -- <username>` and log in at `/login`. An existing username is left unchanged. Usernames are stored encrypted (#84), so `.env.local` also needs `DATA_ENCRYPTION_KEY`: make your own dev key with `openssl rand -base64 32` and keep a copy somewhere safe. (Run `npm run db:migrate` first. The encryption migration refuses to run while `users` has rows: delete your old test users, then recreate them with this command.)
 
@@ -61,6 +129,8 @@ A database on localhost is reached with node-postgres and no TLS; anything else 
 
 ### 4. Deploying
 Deploys go through Jacky's Vercel account (free-tier limitation). See `INSTRUCTIONS.md`.
+
+After a deploy, `BASE_URL=<url> npm run test:smoke` checks the deployed site on a desktop and a phone (#223). It's read-only unless `SMOKE_WRITE=1`. A preview behind Vercel Deployment Protection also needs `VERCEL_AUTOMATION_BYPASS_SECRET` on the command line. Don't export it, and never paste the output of a run that used it (see `playwright.smoke.config.ts`).
 
 ## Setup after cloning
 

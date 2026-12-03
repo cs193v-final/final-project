@@ -66,13 +66,15 @@ export type ShareInput = {
   url?: string;
 };
 
+/** A daily's date as it's shared, e.g. "Nov 17". */
+export function shareDay(date: string): string {
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+}
+
 /** The text the Share button copies, e.g. "Squint daily · Nov 17 · Fruit\n🟩🟨⬛🟥🟩 34000/50000\n<url>". */
 export function shareText({ gameName, date, theme, rounds, revealSeconds, total, maxTotal, url }: ShareInput): string {
-  const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(
-    new Date(`${date}T00:00:00Z`),
-  );
   const squares = rounds.map((r) => roundSquare(r, revealSeconds)).join("");
-  const lines = [`${gameName} daily · ${day} · ${theme}`, `${squares} ${total}/${maxTotal}`];
+  const lines = [`${gameName} daily · ${shareDay(date)} · ${theme}`, `${squares} ${total}/${maxTotal}`];
   if (url) lines.push(url);
   return lines.join("\n");
 }

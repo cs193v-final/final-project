@@ -138,8 +138,7 @@ describe("startPracticeGame with per-pack scoring (#64)", () => {
 describe("startPracticeGame / actOnGame / loadGame", () => {
   it("starts a practice game for a new anonymous owner and plays it", async () => {
     const view = await started();
-    expect(view.round).toMatchObject({ position: 1, state: "ready" });
-    expect(view.round).not.toHaveProperty("imageSrc");
+    expect(view.round).toMatchObject({ position: 1, state: "ready", imageSrc: expect.any(String) }); // to load before the clock (#279)
     const begun = await actOnGame(view.gameId, { type: "start" }, view.revision);
     expect(begun).toMatchObject({ ok: true, view: { round: { state: "playing", imageSrc: expect.any(String) } } });
     expect(await loadGame(view.gameId)).toMatchObject({ ok: true, view: { round: { state: "playing" } } });

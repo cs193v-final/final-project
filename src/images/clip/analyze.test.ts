@@ -316,6 +316,43 @@ describe("solveTimed (Beat the AI by solve time, #257)", () => {
     expect(seen.map(({ width, height }) => [width, height])).toEqual([[CLIP_INPUT_SIZE, CLIP_INPUT_SIZE], [CLIP_INPUT_SIZE, CLIP_INPUT_SIZE]]);
   });
 
+  /** A classifier whose top guess on the nth frame it's shown is `tops[n]` ("plain" after the last). */
+  function scripted(tops: readonly string[]) {
+    const calls: number[] = [];
+    let frame = 0;
+    const classifier: Classifier = {
+      labels: solveLabels,
+      classify: async (images) => {
+        calls.push(images.length);
+        return images.map(() => {
+          const top = tops[frame++] ?? "plain";
+          return [top, ...solveLabels.filter((l) => l !== top)].map((label, i) => ({ label, probability: i === 0 ? 0.5 : 0.25 }));
+        });
+      },
+    };
+    return { classifier, calls };
+  }
+
+  it("doesn't count a frame CLIP gets by luck and loses the next half second (#342)", async () => {
+    const { classifier } = scripted(["Strawberry", "plain", "grass", "Strawberry", "Strawberry"]);
+    const { aiSolvedSeconds, steps } = await solveTimed(classifier, await plain(400, 300, RED), solvable("tiles"));
+    expect(steps[0]!.solved).toBe(true); // right at 0 s, then gone
+    expect(aiSolvedSeconds).toBe(1.5); // the first of the two frames in a row
+  });
+
+  it("holds across a batch boundary: the next batch decides", async () => {
+    const { classifier, calls } = scripted(["plain", "Strawberry", "Strawberry"]);
+    const { aiSolvedSeconds } = await solveTimed(classifier, await plain(400, 300, RED), solvable("tiles"), { batch: 2 });
+    expect(aiSolvedSeconds).toBe(0.5);
+    expect(calls).toEqual([2, 2]);
+  });
+
+  it("counts the clear photo on its own, since it stays clear", async () => {
+    const { classifier } = scripted(["plain", "plain", "Strawberry"]);
+    const { aiSolvedSeconds } = await solveTimed(classifier, await plain(400, 300, RED), solvable("tiles"), { revealSeconds: 1, step: 0.5 });
+    expect(aiSolvedSeconds).toBe(1);
+  });
+
   it.each([0, 1.5, -1])("refuses a batch of %j", async (batch) => {
     const { classifier } = await recording();
     await expect(solveTimed(classifier, await plain(40, 30, RED), solvable("tiles"), { batch })).rejects.toThrow(RangeError);

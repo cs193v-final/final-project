@@ -84,13 +84,38 @@ describe("GET /img/<id>.webp", () => {
     const [level] = await storedLevels();
     const file = level!.src.replace("/img/", "");
     const select = vi.spyOn(db, "select");
-    for (const query of ["?n=1", "?n=2", "?v=0#x"]) {
+    // A bare "?" too, if it reaches the route (URL.search is "" for it). Next drops it first in practice (#347).
+    for (const query of ["?n=1", "?n=2", "?v=0#x", "?"]) {
       const response = await GET(new Request(`http://localhost/img/${file}${query}`), { params: Promise.resolve({ file }) });
       expect(response.status, query).toBe(404);
       expect(response.headers.get("Cache-Control"), query).toBe("no-store");
     }
     expect(select).not.toHaveBeenCalled();
     // The same file without a query string is still served.
+    expect((await get(file)).status).toBe(200);
+  });
+
+  it("is a 404 for a percent-encoded spelling of a real image, without touching the database, so encoding can't skip the cache either", async () => {
+    const [level] = await storedLevels();
+    const file = level!.src.replace("/img/", "");
+    const encoded = (char: string) => `%${char.charCodeAt(0).toString(16)}`;
+    // Next decodes each of these into the same `file` param (final audit N2, #347).
+    const spellings = [
+      encoded(file[0]!) + file.slice(1),
+      file.slice(0, 5) + encoded(file[5]!).toUpperCase() + file.slice(6),
+      file.replace(".webp", "%2ewebp"),
+      file.replace(".webp", "%2Ewebp"),
+      file.replace(".webp", ".%77ebp"),
+      file.replace(".webp", ".%77%65%62%70"),
+    ];
+    const select = vi.spyOn(db, "select");
+    for (const spelling of spellings) {
+      const response = await GET(new Request(`http://localhost/img/${spelling}`), { params: Promise.resolve({ file }) });
+      expect(response.status, spelling).toBe(404);
+      expect(response.headers.get("Cache-Control"), spelling).toBe("no-store");
+    }
+    expect(select).not.toHaveBeenCalled();
+    // The one real spelling is still served.
     expect((await get(file)).status).toBe(200);
   });
 
@@ -139,7 +164,7 @@ describe("GET /img/<id>.webp", () => {
       LOBBY_LIMITS.imagesPerIp.max * 10,
     ]);
     const ipHash = vi.fn(async () => "x");
-    for (let i = 0; i < 3; i++) expect((await imageResponse(() => db, file, "", undefined, new Date(), ipHash)).status).toBe(200);
+    for (let i = 0; i < 3; i++) expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, undefined, new Date(), ipHash)).status).toBe(200);
     expect(ipHash).not.toHaveBeenCalled();
     expect((await pg.query("SELECT key FROM rate_limits")).rows).toEqual([{ key: "lobby:images:ip:x" }]);
   });

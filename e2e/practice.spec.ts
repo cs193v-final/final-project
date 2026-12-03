@@ -29,10 +29,12 @@ function puzzleAt(i: number) {
 // The game's status, not the header's login confirmation (#134).
 const status = (page: Page) => page.getByRole("main").getByRole("status");
 const score = (page: Page) => page.getByText(/^Score \d+$/);
+/** The photo while the clock runs: a canvas the puzzle's effect is drawn on (#257). */
+const hiddenPhoto = (page: Page) => page.getByRole("img", { name: "The photo to guess, still hidden" });
 
-/** The points the round just over earned, from "+6,212 points for this image". */
+/** The points the round just over earned, from the round result's "+6,212 points in 4.2 s". */
 async function roundPoints(page: Page): Promise<number> {
-  const text = (await page.getByText(/points? for this image$/).textContent()) ?? "";
+  const text = (await page.getByRole("region", { name: "Round result" }).getByText(/^\+[\d,]+ points?/).textContent()) ?? "";
   return Number(/\+([\d,]+)/.exec(text)![1]!.replaceAll(",", ""));
 }
 
@@ -95,17 +97,22 @@ test("plays the practice game from the start screen to the final score and again
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(score(page)).toHaveText("Score 0");
   // Ready: what the image starts at, and no photo until Start round (#255).
-  await expect(page.getByText(/^Starts at/)).toContainText(`${TIMED_SCORING_CONFIG.maxPoints.toLocaleString("en-US")} points`);
-  await expect(page.getByRole("img", { name: /^Mystery image/ })).toHaveCount(0);
+  // The first round's ready screen explains the rules, from the game's scoring (#282).
+  const rules = page.getByRole("region", { name: "How to play" });
+  await expect(rules).toContainText(`a correct guess scores ${TIMED_SCORING_CONFIG.maxPoints.toLocaleString("en-US")} points`);
+  await expect(rules).toContainText(`After ${TIMED_SCORING_CONFIG.limitSeconds} seconds the round ends with 0. Wrong guesses cost nothing.`);
+  await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
   await expect(startRoundButton(page)).toBeFocused();
 
   // Image 1: start, a wrong guess (it costs nothing), then the right answer.
   const first = puzzleAt(0);
   await startRound(page);
-  await expect(page.getByRole("img", { name: /^Mystery image/ })).toBeVisible();
-  await expect(page.getByText(/points now/)).toBeVisible();
+  // The photo behind the puzzle's effect (#257), with the live score and the clock.
+  await expect(hiddenPhoto(page)).toBeVisible();
+  await expect(page.getByRole("timer", { name: "Points if you guess now" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Time" })).toBeVisible();
   await guess(page, "definitely not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “definitely not the answer” (1 wrong guess)");
   await actions.expectNoAnswer(first); // start, Start round, wrong guess
   // Case and extra spaces don't matter.
   await guess(page, `  ${first.answer.toUpperCase()} `);
@@ -125,6 +132,7 @@ test("plays the practice game from the start screen to the final score and again
   for (let i = 1; i < count; i++) {
     const p = puzzleAt(i);
     await expect(page.getByText(`Image ${i + 1} of ${count}`)).toBeVisible();
+    await expect(page.getByRole("region", { name: "How to play" })).toHaveCount(0); // only the first round explains the rules
     await expect(page.getByText(/^Photo:/)).toBeHidden();
     await startRound(page);
     await actions.expectNoAnswer(p);
@@ -165,7 +173,7 @@ test("a refresh resumes the game, and the page HTML has no answer for the round 
   await expect(page).toHaveURL(/\/play\?game=/);
   await startRound(page);
   await guess(page, "definitely not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “definitely not the answer” (1 wrong guess)");
 
   const url = page.url();
   const response = await page.reload();
@@ -177,8 +185,8 @@ test("a refresh resumes the game, and the page HTML has no answer for the round 
   // The round's clock kept running on the server: still playing, with its wrong guess.
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(guessBox(page)).toBeVisible();
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
-  await expect(page.getByText(/points now/)).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)");
+  await expect(page.getByRole("timer", { name: "Points if you guess now" })).toBeVisible();
 
   // And play carries on from there.
   await guess(page, first.answer);
@@ -258,7 +266,42 @@ test("leaving /play while the game is still starting stays on the start screen",
 const IMAGE_URL = /\/img\/[0-9a-f]{32}\.webp/gu;
 const distinctImageUrls = (text: string) => new Set(text.match(IMAGE_URL) ?? []);
 
-test("the browser gets no photo before Start round, then only the full photo (#255, #57)", async ({ page }) => {
+test("a start that finishes while the next page is still loading doesn't pull the player back to /play (#316)", async ({ page }) => {
+  // Force the order (review of #322): the start is held until the
+  // leaderboard's request is on its way, and the leaderboard is held until the
+  // page has the start's result. So the result always lands mid-navigation.
+  let leaderboardRequested!: () => void;
+  const requested = new Promise<void>((resolve) => (leaderboardRequested = resolve));
+  let startAnswered!: () => void;
+  const answered = new Promise<void>((resolve) => (startAnswered = resolve));
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path === "/play" && (await request.headerValue("next-action"))) {
+      await requested;
+      const response = await route.fetch();
+      await route.fulfill({ response, body: await response.text() }).catch(() => {});
+      startAnswered();
+      return;
+    }
+    // The click's own request, not a prefetch of the link (production builds prefetch links in view).
+    if (request.method() === "GET" && path === "/leaderboard" && !(await request.headerValue("next-router-prefetch"))) {
+      leaderboardRequested();
+      await answered.then(() => new Promise((r) => setTimeout(r, 300)));
+    }
+    await route.fallback();
+  });
+
+  await page.goto("/play");
+  await expect(page.getByText("Starting a new game…")).toBeVisible();
+  await page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Leaderboard" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Leaderboard" })).toBeVisible({ timeout: 10_000 });
+  // Give the page a couple of frames to (wrongly) act on the start's result.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(new URL(page.url()).pathname).toBe("/leaderboard");
+});
+
+test("the browser loads only the current full photo before Start round, without showing it (#279, #255, #57)", async ({ page }) => {
   // Keep every Server Action response, as watchServerActions does.
   const responses: string[] = [];
   await page.route("**/*", async (route) => {
@@ -274,22 +317,79 @@ test("the browser gets no photo before Start round, then only the full photo (#2
 
   await page.goto("/play");
   await expect(startRoundButton(page)).toBeVisible();
-  // Before the start: no image URL in any response or in the page.
-  for (const body of responses) expect(distinctImageUrls(body).size, body.slice(0, 200)).toBe(0);
-  expect(distinctImageUrls(await page.content()).size).toBe(0);
+  // Before the start: the game's responses carry one image URL, the current round's full photo,
+  // and the browser loads it (#279) without showing it.
+  await expect.poll(() => new Set(responses.flatMap((body) => [...distinctImageUrls(body)])).size).toBe(1);
+  const src = [...distinctImageUrls(responses.join("\n"))][0]!;
+  await expect.poll(() => requested).toContain(src);
+  await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
 
   await startRound(page);
-  const image = page.getByRole("img", { name: /^Mystery image/ });
-  await expect(image).toHaveAttribute("src", /^\/img\/[0-9a-f]{32}\.webp$/u);
-  const src = await image.getAttribute("src");
+  await expect(hiddenPhoto(page)).toBeVisible();
   // Only ever that one image, never another level.
   for (const body of responses) expect(distinctImageUrls(body).size, body.slice(0, 200)).toBeLessThanOrEqual(1);
+  // Once the round is over the clear photo is shown as an <img>: the same one file.
+  await guess(page, puzzleAt(0).answer);
+  const image = page.getByRole("img", { name: "The photo, fully clear" });
+  await expect(image).toHaveAttribute("src", src);
   await page.reload();
-  await expect(image).toHaveAttribute("src", src!);
+  await expect(image).toHaveAttribute("src", src);
   expect([...distinctImageUrls(await page.content())]).toEqual([src]);
 
   // The original photo in public/ was never fetched.
   expect(requested.filter((path) => path.startsWith("/puzzles/"))).toEqual([]);
+});
+
+test("on a slow phone connection, Start round waits for the photo, so it shows as soon as the clock runs (#279)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "a throttled phone profile");
+  test.skip(count < 2, "plays two images");
+  await page.goto("/play");
+  await startRound(page);
+  await guess(page, puzzleAt(0).answer);
+  await expect(status(page)).toContainText(`Correct! It's ${puzzleAt(0).answer}.`);
+
+  // When photo 2 finished downloading (the only cut photo asked for after Next image), and when the round's start was sent.
+  let afterNext = false;
+  let photoDoneAt: number | null = null;
+  page.on("requestfinished", (request) => {
+    if (afterNext && photoDoneAt === null && distinctImageUrls(new URL(request.url()).pathname).size === 1) photoDoneAt = Date.now();
+  });
+  let startSentAt: number | null = null;
+  let watchForStart = false;
+  page.on("request", (request) => {
+    if (watchForStart && startSentAt === null && request.method() === "POST" && request.headers()["next-action"]) startSentAt = Date.now();
+  });
+
+  // From here on, Chrome DevTools' "Slow 4G": 562.5 ms latency, about 1.4 Mbps down.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: 562.5,
+    downloadThroughput: (1.6 * 1024 * 1024 * 0.9) / 8,
+    uploadThroughput: (750 * 1024 * 0.9) / 8,
+  });
+  afterNext = true;
+  await page.getByRole("button", { name: "Next image" }).click();
+  await expect(page.getByText(`Image 2 of ${count}`)).toBeVisible();
+  // Pressed at once, while photo 2 is still on its way: the start waits for it, and says so.
+  watchForStart = true;
+  await startRoundButton(page).click();
+  await expect(status(page)).toHaveText("Loading the photo… The round starts as soon as it's in.");
+  await expect(startRoundButton(page)).toHaveAttribute("aria-disabled", "true");
+
+  // The round starts by itself once the photo is in. The score starts draining when the start's
+  // response arrives: that's when the live score appears.
+  await expect(page.getByRole("timer", { name: "Points if you guess now" })).toBeVisible({ timeout: 30_000 });
+  // The effect's first frame is drawn within 0.5 s of that, from the photo already decoded, not after a download.
+  await expect(hiddenPhoto(page)).toBeVisible({ timeout: 500 });
+  // And the start went out only after the photo had arrived.
+  expect(photoDoneAt, "photo 2 was downloaded").not.toBeNull();
+  expect(startSentAt, "the start was sent").not.toBeNull();
+  expect(startSentAt!).toBeGreaterThanOrEqual(photoDoneAt!);
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 });
 
 test("the controls under the image stay in the same place for a wide and a tall photo (#183)", async ({ page }) => {
@@ -307,11 +407,11 @@ test("the controls under the image stay in the same place for a wide and a tall 
     await page.goto("/play");
     await expect(startRoundButton(page)).toBeVisible({ timeout: 10_000 });
     await startRound(page);
-    const img = page.getByRole("img", { name: /^Mystery image/ });
-    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth / el.naturalHeight)).toBeCloseTo(w / h, 2);
-    // From the image figure's top, not the viewport's: focusing the guess box can
+    // The canvas appears once the photo has loaded and been drawn with its effect.
+    await expect(hiddenPhoto(page)).toBeVisible();
+    // From the monitor's top, not the viewport's: focusing the guess box can
     // scroll the page by a different amount each time.
-    const frame = await page.locator("figure").first().boundingBox();
+    const frame = await page.locator("[data-monitor]").boundingBox();
     const box = await guessBox(page).boundingBox();
     return { guessY: box!.y - frame!.y };
   }
@@ -321,36 +421,121 @@ test("the controls under the image stay in the same place for a wide and a tall 
   expect(Math.abs(wide.guessY - tall.guessY)).toBeLessThanOrEqual(1);
 });
 
+test.describe("a round fits the window, so Home is always in view (#328)", () => {
+  /** The page doesn't scroll, and Home (header and page) and `control` are fully on screen. */
+  async function expectFits(page: Page, control: ReturnType<Page["getByRole"]>) {
+    const { scrollHeight, innerHeight } = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(scrollHeight).toBeLessThanOrEqual(innerHeight);
+    await expect(page.getByRole("navigation", { name: "Back" }).getByRole("link", { name: "Home" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("navigation", { name: "Site" })).toBeInViewport({ ratio: 1 });
+    await expect(control).toBeInViewport({ ratio: 1 });
+    // The footer's switches make way, and with no Pause switch on screen the sky holds still (WCAG 2.2.2).
+    await expect(page.getByRole("button", { name: "Pause clouds" })).toBeHidden();
+    const moving = await page.evaluate(() =>
+      [...document.querySelectorAll(".sky-cloud")].filter((c) => getComputedStyle(c).animationPlayState !== "paused").length,
+    );
+    expect(moving).toBe(0);
+  }
+
+  test("before Start, while playing and once it's over, with the photo in view", async ({ page }) => {
+    await page.goto("/play");
+    await expect(startRoundButton(page)).toBeVisible({ timeout: 10_000 });
+    await expectFits(page, startRoundButton(page));
+
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
+    await expectFits(page, guessBox(page));
+    await expect(hiddenPhoto(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("progressbar", { name: "Time" })).toBeInViewport({ ratio: 1 });
+
+    await guess(page, puzzleAt(0).answer);
+    const next = page.getByRole("button", { name: /Next image|See results/ });
+    await expectFits(page, next);
+    await expect(page.getByRole("img", { name: "The photo, fully clear" })).toBeInViewport({ ratio: 1 });
+  });
+
+  // The worst case: a streak and a speed badge, with the photo revealed (review of #330).
+  for (const [width, height] of [[390, 664], [360, 600], [320, 568]] as const) {
+    test(`the photo keeps a minimum size through a streak, and never covers what's under it, at ${width}×${height}`, async ({ page }) => {
+      test.skip(count < 3, "needs a streak");
+      await page.setViewportSize({ width, height });
+      await page.goto("/play");
+      const sizes: number[] = [];
+      const check = async (photo: ReturnType<Page["getByRole"]>, under: ReturnType<Page["locator"]>) => {
+        await expect(photo).toBeVisible();
+        const p = (await photo.boundingBox())!;
+        const u = (await under.boundingBox())!;
+        expect(p.height).toBeGreaterThanOrEqual(120);
+        expect(p.width / p.height).toBeCloseTo(4 / 3, 1);
+        expect(p.y + p.height).toBeLessThanOrEqual(u.y);
+        return p.height;
+      };
+      for (let i = 0; i < 3; i++) {
+        await startRound(page);
+        sizes.push(await check(hiddenPhoto(page), page.getByRole("region", { name: "Your guess" })));
+        await guess(page, puzzleAt(i).answer);
+        const result = page.getByRole("region", { name: "Round result" });
+        await check(page.getByRole("img", { name: "The photo, fully clear" }), result);
+        // Whatever fits or scrolls, the way on can be reached.
+        const next = result.getByRole("button", { name: i === 2 ? "See results" : "Next image" });
+        await next.scrollIntoViewIfNeeded();
+        await expect(next).toBeInViewport({ ratio: 1 });
+        if (i > 0) await expect(page.getByText(`${i + 1} in a row`)).toBeVisible();
+        if (i < 2) await next.click();
+      }
+      // The streak doesn't take room from the photo: every round's is the same size.
+      expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("a window too short to fit a round (a phone held sideways) scrolls as usual instead", async ({ page }) => {
+    await page.setViewportSize({ width: 740, height: 390 });
+    await page.goto("/play");
+    await startRound(page);
+    await expect(hiddenPhoto(page)).toBeVisible();
+    const box = await page.locator("[data-photo-fit]").boundingBox();
+    expect(box!.height).toBeGreaterThan(200); // full size, not squeezed into the window
+    await expect(page.getByRole("button", { name: "Pause clouds" })).toBeVisible();
+  });
+});
+
 // The in-app Animations switch (#183, #303) overrides the system's Reduce
 // motion setting for the CSS motion too, not just the JS effects: Tailwind's
 // motion-reduce: variant follows :root[data-reduced-motion].
 test.describe("the Animations switch", () => {
-  const zoomImage = (page: Page) => page.getByRole("img", { name: /^Mystery image/ });
-  const transition = (page: Page) => zoomImage(page).evaluate((el) => getComputedStyle(el).transitionProperty);
+  // The photo's red flash on a wrong guess fades only when motion is allowed
+  // (usePrefersReducedMotion, which follows :root[data-reduced-motion] like the CSS does).
+  const flash = (page: Page) => page.locator("[data-wrong-flash]");
+  async function playWrongGuess(page: Page) {
+    await page.goto("/play");
+    await startRound(page);
+    await guess(page, "definitely not the answer");
+    await expect(status(page)).toContainText("(1 wrong guess)");
+  }
 
-  test("turned off, the zoom has no transition even when the system allows motion", async ({ page }) => {
+  test("turned off, the round screen doesn't animate even when the system allows motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.addInitScript(() => window.localStorage.setItem("zoomout:motion", "off"));
-    await page.goto("/play");
-    await startRound(page); // no photo before the start (#255)
-    await expect(zoomImage(page)).toBeVisible();
-    expect(await transition(page)).toBe("none");
+    await playWrongGuess(page);
+    await expect(page.locator("html")).toHaveAttribute("data-reduced-motion");
+    await expect(flash(page)).not.toHaveClass(/transition-opacity/);
   });
 
-  test("turned on, the zoom transitions even when the system asks for reduced motion", async ({ page }) => {
+  test("turned on, the round screen animates even when the system asks for reduced motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => window.localStorage.setItem("zoomout:motion", "on"));
-    await page.goto("/play");
-    await startRound(page); // no photo before the start (#255)
-    await expect(zoomImage(page)).toBeVisible();
-    expect(await transition(page)).toContain("transform");
+    await playWrongGuess(page);
+    await expect(page.locator("html")).not.toHaveAttribute("data-reduced-motion");
+    await expect(flash(page)).toHaveClass(/transition-opacity/);
   });
 
   test("left alone, it follows the system setting", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/play");
-    await startRound(page); // no photo before the start (#255)
-    await expect(zoomImage(page)).toBeVisible();
-    expect(await transition(page)).toBe("none");
+    await playWrongGuess(page);
+    await expect(page.locator("html")).toHaveAttribute("data-reduced-motion");
+    await expect(flash(page)).not.toHaveClass(/transition-opacity/);
   });
 });

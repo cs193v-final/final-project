@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { howToPlay } from "@/game/how-to-play";
 import { TIMED_SCORING_CONFIG } from "@/game/scoring-config";
 import type { TimedScoringConfig } from "@/game/types";
 import { GAME_NAME } from "@/site";
@@ -8,22 +9,8 @@ import { ModePicker } from "./ModePicker";
 import { MotionHint } from "./MotionToggle";
 import { CARD_ROW, PrototypeNotice, SectionHeading, TextLink } from "./ui/controls";
 
-const pts = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "point" : "points"}`;
-
-/**
- * The how-to-play steps, in order: timed rounds (#255). Points are explained
- * here, once, with the values from the scoring config (#64), instead of on
- * every round (#146, from user test #90). A plain version until the round
- * screen's own wording (#256).
- */
-export function howToPlay(config: TimedScoringConfig = TIMED_SCORING_CONFIG): readonly string[] {
-  return [
-    "Press Start round: the photo appears, hidden at first, and clears up as the clock runs.",
-    `Type what you think it is. Right away, a correct guess scores ${pts(config.maxPoints)}; the score drops the longer you take.`,
-    `Once the photo is clear (${config.revealSeconds} seconds), a correct guess still scores ${pts(config.minPoints)}.`,
-    `After ${config.limitSeconds} seconds the round ends with 0. Wrong guesses cost nothing.`,
-  ];
-}
+// The steps live in src/game/how-to-play.ts, shared with the first round's ready screen (#282).
+export { howToPlay };
 
 export const HOW_TO_PLAY = howToPlay();
 

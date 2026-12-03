@@ -58,7 +58,8 @@ export function actionsText(result: RoundResult): string {
  */
 export function beatAiText({ beaten, played }: BeatAiSummary, imageCount: number): string | null {
   if (played === 0) return null;
-  return played === imageCount ? `You beat the AI on ${beaten} of ${played}.` : `You beat the AI on ${beaten} of the ${played} images it played.`;
+  if (played === imageCount) return `You beat the AI on ${beaten} of ${played}.`;
+  return `You beat the AI on ${beaten} of the ${played} ${played === 1 ? "image" : "images"} it played.`;
 }
 
 /**

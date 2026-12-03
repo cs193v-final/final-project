@@ -162,15 +162,15 @@
   animation: points-float 1100ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
-/* A badge or chip arriving: from 0.9, never from nothing (#283). */
+/* A badge or chip arriving: from 0.9, never from nothing (#283). It only
+   grows, never fades: an accessibility scan that runs mid-pop sees the final
+   colours (#336, like the home screen's motion, #291). */
 @keyframes badge-pop {
   from {
     transform: scale(0.9);
-    opacity: 0;
   }
   to {
     transform: scale(1);
-    opacity: 1;
   }
 }
 
@@ -380,4 +380,57 @@ body {
 ::selection {
   background: var(--meadow);
   color: #27213f;
+}
+
+/* A round on screen fits the window (#328), so Home, the photo, the clock and
+   the guess box are all in view without scrolling. The page is the window's
+   height, each box down to the photo can shrink, and the photo gives up the
+   room down to its floor, below which the page scrolls (TimedRound's
+   ROUND_GRID). Only on windows at least 560px tall: on a
+   shorter one (a phone held sideways) the photo would get too small, so the
+   page scrolls as usual. The page title stays for screen readers; the
+   prototype notice comes back on the intro and the results. */
+@media (min-height: 560px) {
+  body:has([data-game-round]) {
+    height: 100dvh;
+  }
+  body:has([data-game-round]) #content,
+  main:has(> [data-game-round]) {
+    min-height: 0;
+  }
+  main:has(> [data-game-round]) {
+    padding-top: 0.75rem;
+    padding-bottom: 0.25rem; /* the round has the rest, so it's there when the page scrolls too */
+    gap: 0.75rem;
+  }
+  main:has(> [data-game-round]) > [data-prototype-notice] {
+    display: none;
+  }
+  /* The footer's Animations and Pause clouds switches make way too; with no
+     Pause switch on screen, the sky holds still (WCAG 2.2.2). Both are back
+     on every other screen. */
+  body:has([data-game-round]) .clouds-toggle {
+    display: none;
+  }
+  body:has([data-game-round]) .sky-cloud,
+  body:has([data-game-round]) .island-bob {
+    animation-play-state: paused;
+  }
+  /* Once a round is over the result card says the points and the time, so
+     the monitor drops its readout and the revealed photo gets the room. */
+  [data-monitor][data-phase="correct"] [data-readout],
+  [data-monitor][data-phase="timedOut"] [data-readout] {
+    display: none;
+  }
+}
+main:has(> [data-game-round]) > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }

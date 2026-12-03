@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import { speedLabel, speedTier, STREAK_SHOWN_FROM, type SpeedTier } from "@/game/feedback";
+import { howToPlay } from "@/game/how-to-play";
 import { formatPoints, formatSeconds, readClock, secondsNow, steppedProgress, type ClockReading } from "@/game/round-clock";
 import type { Puzzle, PuzzleEffect, TimedScoringConfig } from "@/game/types";
 import { Button, chipClass, TextInput } from "../ui/controls";
+import { AiBadge } from "./AiBadge";
 import { Confetti } from "./Confetti";
 import { EffectCanvas } from "./EffectCanvas";
 import {
@@ -18,6 +20,7 @@ import {
   usePrefersReducedMotion,
 } from "./motion";
 import { CAPS, Corners, CropMark, MONITOR, MONITOR_EMPTY, MONITOR_FRAME } from "./monitor";
+import { photoStatusText, useStartAfterPhoto } from "./photo-preload";
 import { buzz, sounds, unlockAudio } from "./sound";
 import { SoundToggle } from "./SoundToggle";
 
@@ -31,7 +34,11 @@ export type TimedRoundPhase = "ready" | "playing" | "correct" | "timedOut";
 
 export type TimedRoundProps = {
   phase: TimedRoundPhase;
-  /** The clear photo. Null before the round starts: the server only sends it after `start`. */
+  /**
+   * The clear photo. While `ready` it's loaded and decoded but not shown, and
+   * a press of Start round waits for it, so the download isn't on the clock (#279).
+   * Null: no photo yet (nothing to wait for).
+   */
   imageSrc: string | null;
   /** How the photo is hidden while the clock runs (#258), drawn by src/game/effects (#257). Missing = `DEFAULT_EFFECT`. */
   effect?: PuzzleEffect | undefined;
@@ -52,12 +59,29 @@ export type TimedRoundProps = {
   lastWrongGuess?: string | undefined;
   /** Once the round is over: what it was, what it earned, and how long it took. */
   result?: { answer: string; points: number; seconds: number; credit?: Puzzle["credit"] | undefined } | undefined;
+  /**
+   * Beat the AI (#278): `PublicRound.aiSolvedSeconds`, the AI solver's time
+   * for this photo. Shown as a target before the round ends, then how the
+   * player did against it. Null or missing = no AI result, nothing shown.
+   */
+  aiSolvedSeconds?: number | null | undefined;
   /** True on the last image, so the button after the round says "See results". */
   isLastRound: boolean;
   /** Rounds guessed in a row just before this one (#283). Shown from 2, and raises the correct sound's pitch. */
   streak?: number;
   /** A move is on its way to the server: buttons are marked disabled and ignored. */
   pending?: boolean;
+  /**
+   * Leave out the top row (the streak and the Sound switch): the page shows
+   * both elsewhere (the game's score row, so the round fits the window, #328).
+   */
+  hideTopRow?: boolean;
+  /**
+   * Lists the rules on the ready screen (#282): the same lines as the home
+   * page's How to play, from `scoring`. For the game's first round, since a
+   * player can land on a mode (the daily's share link) without seeing them.
+   */
+  showRules?: boolean;
   onStart: () => void;
   onGuess: (guess: string) => void;
   onNext: () => void;
@@ -119,15 +143,20 @@ export function TimedRound({
   wrongGuesses,
   lastWrongGuess,
   result,
+  aiSolvedSeconds = null,
   isLastRound,
   streak = 0,
   pending = false,
+  showRules = false,
+  hideTopRow = false,
   onStart,
   onGuess,
   onNext,
   onTimeUp,
 }: TimedRoundProps) {
   const clock = useRoundClock(phase === "playing", elapsedSeconds, scoring);
+  // On the ready screen, load the photo before the clock can start (#279).
+  const photo = useStartAfterPhoto(phase === "ready" ? imageSrc : null, onStart);
   // With reduced motion the photo moves on about once a second, not every frame (#281).
   const reduced = usePrefersReducedMotion();
   const photoProgress = reduced ? steppedProgress(clock, scoring) : clock.progress;
@@ -155,18 +184,26 @@ export function TimedRound({
   }, [localTimeUp, onTimeUp]);
 
   const over = phase === "correct" || phase === "timedOut";
+  const rulesId = useId();
 
   return (
-    <div className="relative flex w-full max-w-md flex-col items-center gap-4">
-      <div className="flex min-h-10 w-full items-center justify-between gap-2">
-        {streakNow >= STREAK_SHOWN_FROM ? <StreakChip count={streakNow} /> : <span />}
-        <SoundToggle />
-      </div>
+    // While a round is on screen the page fits the window (globals.css, #328): these boxes
+    // shrink and the photo gives up the room. The photo is a grid row between PHOTO_FLOOR and
+    // full size, so below the floor nothing shrinks or overlaps and the page scrolls instead.
+    <div className="relative flex min-h-0 w-full max-w-md flex-col items-center gap-4 [container-type:inline-size]">
+      {hideTopRow ? null : (
+        <div className="flex min-h-10 w-full items-center justify-between gap-2">
+          {streakNow >= STREAK_SHOWN_FROM ? <StreakChip count={streakNow} /> : <span />}
+          <SoundToggle />
+        </div>
+      )}
 
+      <div data-round-grid className={ROUND_GRID}>
       {/* The "monitor" (#183): the photo in a deep-plum frame, with the score and clock on it. */}
       <div
         data-monitor
-        className={MONITOR}
+        data-phase={phase}
+        className={`${MONITOR} row-span-3 grid grid-rows-subgrid`}
       >
         {/* The instrument rows stay in every phase, so the monitor never changes height (#183). */}
         {phase === "playing" ? (
@@ -201,6 +238,7 @@ export function TimedRound({
           wrongGuesses={wrongGuesses}
           wonPoints={justWon && result ? result.points : null}
         />
+        <div className="row-start-3">
         {phase === "playing" ? (
           <TimerBar clock={clock} scoring={scoring} />
         ) : (
@@ -210,26 +248,58 @@ export function TimedRound({
             clearing={phase !== "timedOut" && (result?.seconds ?? 0) < scoring.revealSeconds}
           />
         )}
+        </div>
       </div>
+      <div className="flex w-full flex-col items-center gap-4 pt-4 pb-2">
       {justWon ? <Confetti /> : null}
+      {/* The AI's time as a target while the clock runs. Not before Start round: there, the first
+          round's rules and Start round already fill a 720 px window (#328). */}
+      {phase === "playing" ? <AiBadge aiSolvedSeconds={aiSolvedSeconds} /> : null}
 
       {phase === "ready" ? (
         <div className="flex flex-col items-center gap-2 text-center">
-          <p className="text-sm text-zinc-600 dark:text-zinc-300">
-            The score starts at {formatPoints(scoring.maxPoints)} and drains until you guess right.
-          </p>
+          {showRules ? (
+            <section aria-labelledby={rulesId} className="w-full text-left">
+              <h2 id={rulesId} className="text-sm font-semibold">
+                How to play
+              </h2>
+              <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+                {howToPlay(scoring).map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
+              </ol>
+            </section>
+          ) : (
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              The score starts at {formatPoints(scoring.maxPoints)} and drains until you guess right.
+            </p>
+          )}
+          {/* Pressed before the photo is in, it waits for it (#279), marked aria-disabled so it keeps focus. */}
           <Button
             size="lg"
-            disabled={pending}
+            disabled={pending || photo.queued || photo.status === "failed"}
             onClick={() => {
               // A click is what lets the browser play this round's sounds.
               unlockAudio();
-              onStart();
+              photo.press();
             }}
             autoFocus
           >
             Start round
           </Button>
+          {/* Always there, so screen readers announce it; while empty it takes no space, its gap included (#328). */}
+          <p
+            role="status"
+            aria-live="polite"
+            className={`text-sm empty:-mt-2 ${photo.status === "failed" ? "font-semibold text-rust" : "text-zinc-600 dark:text-zinc-300"}`}
+          >
+            {photoStatusText(photo.status, photo.queued) || null}
+          </p>
+          {photo.status === "failed" ? (
+            <Button variant="secondary" onClick={photo.retry}>
+              Try again
+            </Button>
+          ) : null}
         </div>
       ) : phase === "playing" ? (
         <GuessForm
@@ -244,11 +314,14 @@ export function TimedRound({
           phase={phase}
           result={result}
           tier={tier}
+          ai={result ? <AiBadge aiSolvedSeconds={aiSolvedSeconds} result={{ outcome: phase, seconds: result.seconds }} /> : null}
           isLastRound={isLastRound}
           pending={pending}
           onNext={onNext}
         />
       )}
+      </div>
+      </div>
     </div>
   );
 }
@@ -308,11 +381,18 @@ function useRoundSounds({
 const URGENT_SECONDS = 5;
 
 /** "🔥 3 in a row": rounds guessed in a row, counting this one once it's right (#283). */
-function StreakChip({ count }: { count: number }) {
+/** `compact`: the flame and the number, where room is short (the game's score row, #328). Still reads "3 in a row". */
+export function StreakChip({ count, compact = false }: { count: number; compact?: boolean }) {
   return (
     <p data-streak className={chipClass("flash", "badge-pop")}>
       <LineIcon d={FLAME} />
-      {count} in a row
+      {compact ? (
+        <>
+          {count} <span className="sr-only">in a row</span>
+        </>
+      ) : (
+        `${count} in a row`
+      )}
     </p>
   );
 }
@@ -538,23 +618,25 @@ function PhotoStage({
   // A flash still running when the round ends would tint the "Correct!" photo.
   const flashOn = flashing && phase === "playing";
 
-  const frame = MONITOR_FRAME;
+  // 4:3 and as large as its box allows: narrower when a short window makes the box shorter than 4:3.
+  const frame = `${MONITOR_FRAME} max-w-[calc(100cqh*4/3)]`;
 
   if (imageSrc === null || phase === "ready") {
     return (
-      <div
-        className={`${frame} ${MONITOR_EMPTY}`}
-      >
-        <div className="flex flex-col items-center gap-3 px-6 text-center">
-          <CropMark className="size-14" />
-          <p className="text-sm">The photo appears when you start.</p>
+      <PhotoFit>
+        <div className={`${frame} ${MONITOR_EMPTY}`}>
+          <div className="flex flex-col items-center gap-3 px-6 text-center">
+            <CropMark className="size-14" />
+            <p className="text-sm">The photo appears when you start.</p>
+          </div>
         </div>
-      </div>
+      </PhotoFit>
     );
   }
 
   return (
-    <div ref={popRef} className="w-full">
+    <PhotoFit>
+    <div ref={popRef} className="flex h-full w-full items-center justify-center">
       <div ref={box} data-photo-stage className={frame}>
         {phase === "playing" ? (
           <EffectCanvas
@@ -587,10 +669,27 @@ function PhotoStage({
         ) : null}
       </div>
     </div>
+    </PhotoFit>
   );
 }
 
+/**
+ * The round's rows (#328): the monitor's three (readout, photo, time), then
+ * the controls. The photo's row is full size (4:3 at the monitor's width, whose
+ * padding and border are 18px), or less when the page is fitted to a shorter
+ * window, down to 7.75rem (124px); then the page is taller than the window and scrolls.
+ */
+const ROUND_GRID =
+  "grid min-h-0 w-full grid-cols-1 content-start grid-rows-[auto_minmax(7.75rem,calc((100cqw-18px)*0.75))_auto_auto]";
 
+/** The photo's row in the monitor: a size container, so the frame inside sizes itself to it with cq units. */
+function PhotoFit({ children }: { children: ReactNode }) {
+  return (
+    <div data-photo-fit className="row-start-2 flex h-full w-full items-center justify-center [container-type:size]">
+      {children}
+    </div>
+  );
+}
 
 function GuessForm({
   disabled,
@@ -674,6 +773,7 @@ function RoundOver({
   phase,
   result,
   tier,
+  ai,
   isLastRound,
   pending,
   onNext,
@@ -681,6 +781,8 @@ function RoundOver({
   phase: "correct" | "timedOut";
   result: TimedRoundProps["result"];
   tier: SpeedTier | null;
+  /** How the player did against the AI (#278), or nothing. */
+  ai: ReactNode;
   isLastRound: boolean;
   pending: boolean;
   onNext: () => void;
@@ -723,6 +825,7 @@ function RoundOver({
           {speedLabel(tier)}
         </p>
       ) : null}
+      {ai}
       {result?.credit ? <Credit credit={result.credit} /> : null}
       <Button ref={next} disabled={pending} onClick={onNext} className="mt-1">
         {isLastRound ? "See results" : "Next image"}

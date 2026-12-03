@@ -27,10 +27,8 @@ test("the policy blocks nothing while playing a practice game", async ({ page })
   // A Server Action (Start round, #255) and the photo it loads.
   await page.getByRole("button", { name: "Start round" }).click();
   await expect(page.getByRole("textbox", { name: "What is it?" })).toBeVisible();
-  // Wait for the image to actually load: a blocked image only shows up
-  // as a violation after the <img> is already in the page.
-  const image = page.getByRole("img", { name: /^Mystery image/ });
-  await expect(image).toBeVisible();
-  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  // Wait for the photo to actually load and be drawn: the canvas only
+  // appears once it has, and a blocked photo shows "didn't load" instead.
+  await expect(page.getByRole("img", { name: "The photo to guess, still hidden" })).toBeVisible();
   expect(violations).toEqual([]);
 });

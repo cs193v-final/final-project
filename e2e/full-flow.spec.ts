@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { parsePuzzles } from "@/game/puzzles";
+import { formatSeconds } from "@/game/round-clock";
 import { TIMED_SCORING_CONFIG } from "@/game/scoring-config";
 import type { Puzzle } from "@/game/types";
 // The same data as SAMPLE_PUZZLES (`@/puzzles`); see practice.spec.ts for the import attribute.
@@ -8,12 +9,13 @@ import sample from "@/puzzles/sample.json" with { type: "json" };
 // The full flow (#61), backend included: sign up a fresh test user, play the
 // whole practice game on the server while logged in (timed rounds, #255:
 // start, wrong guess, correct guess, a time-out → final score → Play again),
+// with Beat the AI's time on each round and the count at the end (#278),
 // check the game belongs to the account, then log out and back in.
 //
 // Needs DATABASE_URL pointing at a migrated database with the practice pack
 // seeded (README → Testing). CI runs a Postgres service container for this.
 // Answers come from the puzzle data. Points depend on real time, so they're
-// read from the screen ("+N points for this image") and added up.
+// read from the screen ("+N points in 4.2 s" in the round result) and added up.
 //
 // The daily challenge isn't playable on main yet (#58 part 2); add it here
 // once /daily exists.
@@ -34,10 +36,39 @@ const status = (page: Page) => page.getByRole("main").getByRole("status");
 const score = (page: Page) => page.getByText(/^Score \d+$/);
 const startRound = (page: Page) => page.getByRole("button", { name: "Start round" }).click();
 
-/** The points the round just over earned, from "+6,212 points for this image". */
+/** The points the round just over earned, from the round result's "+6,212 points in 4.2 s". */
 async function roundPoints(page: Page): Promise<number> {
-  const text = (await page.getByText(/points? for this image$/).textContent()) ?? "";
+  const text = (await page.getByRole("region", { name: "Round result" }).getByText(/^\+[\d,]+ points?/).textContent()) ?? "";
   return Number(/\+([\d,]+)/.exec(text)![1]!.replaceAll(",", ""));
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Beat the AI (#278): the AI's time for `p` from the puzzle data, as the screen shows it, or null without one. */
+const aiTime = (p: Puzzle) => (p.aiSolvedSeconds === undefined ? null : formatSeconds(p.aiSolvedSeconds));
+
+/** While the clock runs: the AI's time as a target, or nothing about the AI. */
+async function expectAiTarget(page: Page, p: Puzzle) {
+  const time = aiTime(p);
+  if (time === null) await expect(page.getByText(/the AI/)).toHaveCount(0);
+  else await expect(page.getByText(`The AI got this at ${time}. Can you beat it?`)).toBeVisible();
+}
+
+/**
+ * After a correct guess: how the player did against the AI's time. Whether
+ * they beat it depends on real time, so any verdict naming the AI's time
+ * passes. Returns 1 if the screen says they beat it, else 0.
+ */
+async function aiVerdictAfterCorrect(page: Page, p: Puzzle): Promise<number> {
+  const time = aiTime(p);
+  if (time === null) {
+    await expect(page.getByText(/the AI/)).toHaveCount(0);
+    return 0;
+  }
+  const t = escapeRegExp(time);
+  const verdict = page.getByText(new RegExp(`^(You beat the AI! It needed ${t}\\.|A tie: the AI got it at ${t} too\\.|The AI was faster, at ${t}\\.)$`));
+  await expect(verdict).toBeVisible();
+  return (await verdict.textContent())?.startsWith("You beat the AI") ? 1 : 0;
 }
 
 async function guess(page: Page, text: string) {
@@ -148,10 +179,13 @@ test("a test user signs up, plays the server game to the end and again, and logs
 
   // Image 1: no photo before Start round; then a wrong guess, then the right answer.
   const first = puzzleAt(0);
-  await expect(page.getByRole("img", { name: /^Mystery image/ })).toHaveCount(0);
+  await expect(page.locator("[data-monitor]").getByRole("img")).toHaveCount(0);
+  // The AI's time shows once the clock runs, not before Start round (#328).
+  await expect(page.getByText(/the AI/)).toHaveCount(0);
   await startRound(page);
+  await expectAiTarget(page, first);
   await guess(page, "definitely not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “definitely not the answer” (1 wrong guess)");
   await actions.expectNoAnswer(first); // start, Start round, wrong guess
   await guess(page, first.answer);
   await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
@@ -159,6 +193,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   expect(firstPoints).toBeGreaterThanOrEqual(TIMED_SCORING_CONFIG.minPoints);
   expect(firstPoints).toBeLessThanOrEqual(TIMED_SCORING_CONFIG.maxPoints);
   await expect(score(page)).toHaveText(`Score ${firstPoints}`);
+  let beaten = await aiVerdictAfterCorrect(page, first);
   actions.skip(); // the correct guess's response shows the answer, as it should
   await page.getByRole("button", { name: "Next image" }).click();
 
@@ -171,6 +206,8 @@ test("a test user signs up, plays the server game to the end and again, and logs
     timeout: (TIMED_SCORING_CONFIG.limitSeconds + 10) * 1000,
   });
   await expect(score(page)).toHaveText(`Score ${firstPoints}`);
+  // A time-out never beats the AI.
+  if (aiTime(second) !== null) await expect(page.getByText(`The AI got it at ${aiTime(second)}.`)).toBeVisible();
   actions.skip();
   await page.getByRole("button", { name: count === 2 ? "See results" : "Next image" }).click();
 
@@ -185,6 +222,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
     await expect(status(page)).toContainText(`Correct! It's ${p.answer}.`);
     total += await roundPoints(page);
     await expect(score(page)).toHaveText(`Score ${total}`);
+    beaten += await aiVerdictAfterCorrect(page, p);
     actions.skip();
     await page.getByRole("button", { name: i === count - 1 ? "See results" : "Next image" }).click();
   }
@@ -198,6 +236,9 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await expect(rows).toHaveCount(count);
   await expect(rows.nth(0)).toContainText(`1. ${first.answer} ✓ correct`);
   await expect(rows.nth(1)).toContainText(`2. ${second.answer} time's up`);
+  // The server's count matches the rounds' own verdicts.
+  const played = puzzles.filter((p) => p.aiSolvedSeconds !== undefined).length;
+  if (played === count) await expect(page.getByText(`You beat the AI on ${beaten} of ${played}.`)).toBeVisible();
 
   // Play again: a new server game from image 1.
   const finishedUrl = page.url();
@@ -212,7 +253,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   // Make some progress in the new game, then refresh: it resumes, still logged in.
   await startRound(page);
   await guess(page, "still not the answer");
-  await expect(status(page)).toContainText("isn't it (1 wrong guess)");
+  await expect(status(page)).toContainText("Not it: “still not the answer” (1 wrong guess)");
   await actions.expectNoAnswer(first);
   await actions.stop();
   const gameUrl = page.url();
@@ -221,7 +262,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
   await expect(guessBox(page)).toBeVisible(); // the round's clock is still running
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
 
   // Log out from the header: it shows Log in, and the game is no longer this browser's.
   await site(page).getByRole("button", { name: "Log out" }).click();
@@ -245,7 +286,7 @@ test("a test user signs up, plays the server game to the end and again, and logs
   await page.goto(gameUrl);
   await expectLoggedInAs(page, username);
   await expect(page.getByText(`Image 1 of ${count}`)).toBeVisible();
-  await expect(page.getByText("1 wrong guess", { exact: true })).toBeVisible();
+  await expect(status(page)).toContainText("(1 wrong guess)"); // a resumed round keeps its wrong guess
   await guess(page, first.answer);
   await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
 });

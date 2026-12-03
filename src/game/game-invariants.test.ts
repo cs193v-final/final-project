@@ -197,11 +197,11 @@ function expectMatches(view: GameView, m: Model, c: TimedScoringConfig, where: s
   expect(round.wrongGuesses, ctx).toBe(m.wrong);
   const over = m.state === "correct" || m.state === "timedOut";
   expect(view.results, ctx).toHaveLength(over ? m.index + 1 : m.index);
+  // The current round's photo in every state, ready included, so it can load before the clock (#279).
+  expect(round.imageSrc, ctx).toBe(PUZZLES[m.index]!.imageUrl);
   if (m.state === "ready") {
-    expect(round, ctx).not.toHaveProperty("imageSrc");
     expect(round.elapsedSeconds, ctx).toBeNull();
   } else {
-    expect(round.imageSrc, ctx).toBe(PUZZLES[m.index]!.imageUrl);
   }
   if (over) expect(round.answer, ctx).toBe(PUZZLES[m.index]!.answer);
   else expect(round, ctx).not.toHaveProperty("answer");

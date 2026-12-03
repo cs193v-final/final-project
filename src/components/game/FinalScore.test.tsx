@@ -139,7 +139,8 @@ describe("Beat the AI on the final screen (#66)", () => {
   });
 
   it("counts only the images the AI played, and says so", () => {
-    expect(beatAiText({ beaten: 1, played: 1 }, 2)).toBe("You beat the AI on 1 of the 1 images it played.");
+    expect(beatAiText({ beaten: 1, played: 1 }, 2)).toBe("You beat the AI on 1 of the 1 image it played.");
+    expect(beatAiText({ beaten: 2, played: 3 }, 5)).toBe("You beat the AI on 2 of the 3 images it played.");
     expect(beatAiText({ beaten: 0, played: 5 }, 5)).toBe("You beat the AI on 0 of 5.");
   });
 

@@ -362,7 +362,7 @@ describe("hard-to-guess codes, and joining by code", () => {
     as(null);
     const start = await startAndBegin(code);
     const file = start.view.round!.imageSrc!.replace("/img/", "");
-    const served = await imageResponse(() => db, file, "", vault);
+    const served = await imageResponse(() => db, file, `http://localhost/img/${file}`, vault);
     expect(served.status).toBe(200);
     expect(served.headers.get("cache-control")).toMatch(/^private/u);
     expect(served.headers.get("cdn-cache-control")).toBeNull();
@@ -378,7 +378,7 @@ describe("hard-to-guess codes, and joining by code", () => {
     expect(Buffer.from(row!.bytes).subarray(0, 4).toString("latin1")).not.toBe("RIFF");
 
     await pg.query("UPDATE lobbies SET hidden_at = now() WHERE id = $1", [lobbyId]);
-    expect((await imageResponse(() => db, file, "", vault)).status).toBe(404);
+    expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, vault)).status).toBe(404);
   });
 
   it("is a 404, not a 500, for a lobby photo that doesn't decrypt", async () => {
@@ -389,7 +389,7 @@ describe("hard-to-guess codes, and joining by code", () => {
     const id = file.replace(".webp", "");
     // Flip the bits of one ciphertext byte, so its authentication tag no longer matches.
     await pg.query("UPDATE image_files SET bytes = set_byte(bytes, 30, get_byte(bytes, 30) # 255) WHERE id = $1", [id]);
-    const response = await imageResponse(() => db, file, "", vault);
+    const response = await imageResponse(() => db, file, `http://localhost/img/${file}`, vault);
     expect(response.status).toBe(404);
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
@@ -402,18 +402,18 @@ describe("hard-to-guess codes, and joining by code", () => {
     const now = new Date();
     // Through the real request IP: each load counts once on its keyed hash.
     state.ip = "192.0.2.10";
-    expect((await imageResponse(() => db, file, "", vault, now)).status).toBe(200);
+    expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, vault, now)).status).toBe(200);
     const [hit] = (await pg.query<{ key: string; count: number }>("SELECT key, count FROM rate_limits WHERE key LIKE 'lobby:images:%'")).rows;
     expect(hit).toMatchObject({ count: 1 });
     expect(hit!.key).toMatch(/^lobby:images:ip:[0-9a-f]{64}$/u);
     // Jump to the limit rather than loading it hundreds of times.
     await pg.query("UPDATE rate_limits SET count = $2 WHERE key = $1", [hit!.key, LOBBY_LIMITS.imagesPerIp.max - 1]);
-    expect((await imageResponse(() => db, file, "", vault, now)).status).toBe(200); // the max-th
+    expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, vault, now)).status).toBe(200); // the max-th
     // Refused before the photo is read from the database, let alone decrypted
     // (the vault isn't even resolved): no query of the refused load selects `bytes`.
     const untouched = vi.fn(() => vault);
     const queries = vi.spyOn(pg, "query");
-    const refused = await imageResponse(() => db, file, "", untouched, now);
+    const refused = await imageResponse(() => db, file, `http://localhost/img/${file}`, untouched, now);
     const sent = queries.mock.calls.map(([text]) => text);
     queries.mockRestore();
     expect(refused.status).toBe(429);
@@ -423,10 +423,10 @@ describe("hard-to-guess codes, and joining by code", () => {
     expect(refused.headers.get("cache-control")).toBe("no-store");
     // Another address still gets it, and so does this one in the next window.
     state.ip = "192.0.2.11";
-    expect((await imageResponse(() => db, file, "", vault, now)).status).toBe(200);
+    expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, vault, now)).status).toBe(200);
     state.ip = "192.0.2.10";
     const later = new Date(now.getTime() + LOBBY_LIMITS.imagesPerIp.windowMs + 1);
-    expect((await imageResponse(() => db, file, "", vault, later)).status).toBe(200);
+    expect((await imageResponse(() => db, file, `http://localhost/img/${file}`, vault, later)).status).toBe(200);
   });
 });
 

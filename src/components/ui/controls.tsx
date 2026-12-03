@@ -73,7 +73,8 @@ export function SectionHeading({ id, children }: { id: string; children: ReactNo
 export function PrototypeNotice({ children }: { children: ReactNode }) {
   return (
     // A paper chip in the Picture Island palette (#183), not stock yellow.
-    <p className={chipClass("paper", "border-dashed font-medium shadow-none")}>
+    // data-prototype-notice: hidden while a round fills the screen (globals.css, #328).
+    <p data-prototype-notice className={chipClass("paper", "border-dashed font-medium shadow-none")}>
       {children}
     </p>
   );

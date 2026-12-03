@@ -1,7 +1,8 @@
 // Beat the AI's solver (#56, #66, by solve time #257): CLIP watches every
 // puzzle's effect clear up on its stored photo, a frame every half second of
-// the round's clock, and writes the first time it gets it right into
-// `aiSolvedSeconds`, in the content files and the database. Run it after the
+// the round's clock, and writes the first time it gets it right, and still
+// right on the next frame (#342), into `aiSolvedSeconds`, in the content files
+// and the database. Run it after the
 // final `npm run db:seed`, before content is loaded into production:
 //
 //   npm run clip:install                    once: CLIP's own install (about 735 MB)

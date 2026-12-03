@@ -15,7 +15,7 @@
     },
     "aiSolvedLevel": 2,
     "effect": "thermal",
-    "aiSolvedSeconds": 17
+    "aiSolvedSeconds": 11.5
   },
   {
     "id": "pz-683182e7",
@@ -33,7 +33,7 @@
     },
     "aiSolvedLevel": 3,
     "effect": "pixelate",
-    "aiSolvedSeconds": 14.5
+    "aiSolvedSeconds": 8.5
   },
   {
     "id": "pz-af6d3bbb",
@@ -51,6 +51,6 @@
     },
     "aiSolvedLevel": 1,
     "effect": "zoom",
-    "aiSolvedSeconds": 7
+    "aiSolvedSeconds": 4
   }
 ]

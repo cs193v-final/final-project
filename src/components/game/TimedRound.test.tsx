@@ -2,11 +2,13 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, frameSize } from "@/game/effects";
+import { howToPlay } from "@/game/how-to-play";
 import { scoreAt } from "@/game/scoring";
 import { formatPoints } from "@/game/round-clock";
 import type { TimedScoringConfig } from "@/game/types";
-import { fakeCanvas, removeFakeCanvas, sameFrame, testPhoto } from "@/test/fakeCanvas";
+import { deferredPhoto, fakeCanvas, removeFakeCanvas, sameFrame, testPhoto } from "@/test/fakeCanvas";
 import { fakeAnimate, fakeMotionSetting, removeFakeAnimate } from "@/test/fakeMotion";
+import { PHOTO_QUIET_MS, PHOTO_SLOW_MS } from "./photo-preload";
 import { TimedRound, type TimedRoundProps } from "./TimedRound";
 
 // Spec for the timed round screen (#256). Points come from scoreAt and the
@@ -82,12 +84,118 @@ describe("before the round starts", () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  it("with showRules (the first round, #282), lists the clear time, the limit and free wrong guesses from the config", () => {
+    // Not the default config: the numbers on screen come from the game's own scoring.
+    const scoring: TimedScoringConfig = { maxPoints: 5_000, minPoints: 50, revealSeconds: 9, limitSeconds: 14, curve: 2 };
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null, scoring, showRules: true })} />);
+    const rules = screen.getByRole("region", { name: "How to play" });
+    const items = within(rules).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual([...howToPlay(scoring)]);
+    expect(rules).toHaveTextContent("Once the photo is clear (9 seconds)");
+    expect(rules).toHaveTextContent("After 14 seconds the round ends with 0. Wrong guesses cost nothing.");
+    expect(rules).toHaveTextContent("a correct guess scores 5,000 points");
+    // Start round is still the screen's main action.
+    expect(screen.getByRole("button", { name: "Start round" })).toHaveFocus();
+  });
+
+  it("without showRules (later rounds), doesn't repeat the rules, only the one-line reminder", () => {
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null })} />);
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+    expect(screen.getByText(/starts at 10,000/)).toBeInTheDocument();
+  });
+
+  it("shows the rules only before the start, not once the round is playing", () => {
+    render(<TimedRound {...props({ phase: "playing", showRules: true })} />);
+    expect(screen.queryByRole("region", { name: "How to play" })).not.toBeInTheDocument();
+  });
+
   it("doesn't count time spent on the Start screen once the round starts", () => {
     const { rerender } = render(<TimedRound {...props({ phase: "ready", imageSrc: null })} />);
     advance(10_000);
     rerender(<TimedRound {...props({ phase: "playing", elapsedSeconds: 0 })} />);
     advance(100);
     expect(livePoints()).toBe(formatPoints(scoreAt(0.1, SCORING)));
+  });
+});
+
+describe("the photo loads before Start round (#279)", () => {
+  const start = () => screen.getByRole("button", { name: "Start round" });
+  const status = () => screen.getByRole("status");
+
+  it("a press of Start round before the photo is in waits for it, then starts the round; the photo isn't shown meanwhile", async () => {
+    const slow = deferredPhoto();
+    fakeCanvas({ "/img/slow.webp": slow.photo });
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", imageSrc: "/img/slow.webp", onStart })} />);
+    expect(start()).toHaveFocus();
+    // Nothing said for a photo that may be about to decode. Truly empty, so it takes no space (#328).
+    expect(status()).toBeEmptyDOMElement();
+    advance(PHOTO_QUIET_MS);
+    expect(status()).toHaveTextContent("Loading the photo…");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    fireEvent.click(start());
+    expect(onStart).not.toHaveBeenCalled(); // the clock can't start before the photo can be drawn
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+    expect(start()).toHaveFocus();
+    expect(status()).toHaveTextContent("Loading the photo… The round starts as soon as it's in.");
+    fireEvent.click(start());
+
+    slow.load();
+    await decoded();
+    expect(onStart).toHaveBeenCalledOnce();
+  });
+
+  it("starts at once once the photo is in, which isn't shown until the round starts", async () => {
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", onStart })} />);
+    await decoded();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(status()).toBeEmptyDOMElement();
+    fireEvent.click(start());
+    expect(onStart).toHaveBeenCalledOnce();
+  });
+
+  it("says when the photo didn't load, and Try again loads it", async () => {
+    fakeCanvas({ "/img/test.webp": "fail" });
+    render(<TimedRound {...props({ phase: "ready" })} />);
+    await decoded();
+    expect(status()).toHaveTextContent("The photo didn't load. Check your connection and try again.");
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await decoded();
+    expect(start()).toHaveAttribute("aria-disabled", "false");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it(`starts a waiting round anyway once the photo has taken ${PHOTO_SLOW_MS / 1000} s, and says the clock will run`, () => {
+    const onStart = vi.fn();
+    render(<TimedRound {...props({ phase: "ready", onStart })} />); // "/img/test.webp" never finishes loading here
+    fireEvent.click(start());
+    advance(PHOTO_SLOW_MS - 1);
+    expect(onStart).not.toHaveBeenCalled();
+    advance(1);
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(status()).toHaveTextContent(/still loading.*start anyway.*clock runs/);
+  });
+
+  it("draws the first frame from the photo already loaded on the ready screen, without loading it again", async () => {
+    fakeCanvas({ "/img/test.webp": testPhoto() });
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode");
+    const { rerender } = render(<TimedRound {...props({ phase: "ready" })} />);
+    await decoded();
+    rerender(<TimedRound {...props({ phase: "playing", elapsedSeconds: 0 })} />);
+    await decoded();
+    expect(screen.getByRole("img", { name: "The photo to guess, still hidden" })).toBeInTheDocument();
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+
+  it("has nothing to wait for without a photo", () => {
+    render(<TimedRound {...props({ phase: "ready", imageSrc: null })} />);
+    expect(start()).toHaveAttribute("aria-disabled", "false");
   });
 });
 
@@ -356,5 +464,36 @@ describe("the monitor keeps its shape (#183)", () => {
     const fill = document.querySelector<HTMLElement>("[data-timer-fill]")!;
     expect(fill.style.transform).toMatch(/^scaleX\(0\.1/u);
     expect(fill.style.width).toBe("");
+  });
+});
+
+describe("Beat the AI (#278)", () => {
+  it("shows the AI's time as a target once the clock runs, not before Start round (#328)", () => {
+    const { rerender } = render(<TimedRound {...props({ phase: "ready", imageSrc: null, aiSolvedSeconds: 6.5 })} />);
+    expect(screen.queryByText(/the AI/u)).not.toBeInTheDocument();
+    rerender(<TimedRound {...props({ aiSolvedSeconds: 6.5 })} />);
+    expect(screen.getByText("The AI got this at 6.5 s. Can you beat it?")).toBeInTheDocument();
+  });
+
+  it("says how you did in the round's result once it's over", () => {
+    const { rerender } = render(
+      <TimedRound {...props({ phase: "correct", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 6_212, seconds: 4.2 } })} />,
+    );
+    const result = () => screen.getByRole("region", { name: "Round result" });
+    expect(within(result()).getByText("You beat the AI! It needed 6.5 s.")).toBeInTheDocument();
+    expect(screen.queryByText(/Can you beat it/)).not.toBeInTheDocument();
+
+    rerender(<TimedRound {...props({ phase: "correct", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 100, seconds: 9 } })} />);
+    expect(within(result()).getByText("The AI was faster, at 6.5 s.")).toBeInTheDocument();
+
+    rerender(<TimedRound {...props({ phase: "timedOut", aiSolvedSeconds: 6.5, result: { answer: "giraffe", points: 0, seconds: 30 } })} />);
+    expect(within(result()).getByText("The AI got it at 6.5 s.")).toBeInTheDocument();
+  });
+
+  it("shows nothing about the AI when it has no result for the photo", () => {
+    const { rerender } = render(<TimedRound {...props({ aiSolvedSeconds: null })} />);
+    expect(screen.queryByText(/the AI/)).not.toBeInTheDocument();
+    rerender(<TimedRound {...props({ phase: "correct", result: { answer: "giraffe", points: 6_212, seconds: 4.2 } })} />);
+    expect(screen.queryByText(/the AI/)).not.toBeInTheDocument();
   });
 });

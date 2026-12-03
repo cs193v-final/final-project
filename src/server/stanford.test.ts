@@ -112,12 +112,14 @@ describe("Stanford mode with a pack loaded", () => {
     });
   });
 
-  it("plays the Stanford pack from its cut full photo, after start, with no answer or credit until the round ends, then the credit", async () => {
+  it("plays the Stanford pack from its cut full photo (sent from the ready screen on, #279), with no answer or credit until the round ends, then the credit", async () => {
     let view = ok(await startStanfordGame());
     expect(view.pack).toMatchObject({ kind: "stanford", theme: "Fake campus spots" });
-    expect(view.round).not.toHaveProperty("imageSrc"); // no photo before start (#255)
+    // The cut full photo from the ready screen on, to load before the clock starts (#279).
+    const photo = view.round!.imageSrc;
+    expect(photo).toMatch(/^\/img\/[0-9a-f]{32}\.webp$/u);
     view = ok(await actOnGame(view.gameId, { type: "start" }, view.revision));
-    expect(view.round!.imageSrc).toMatch(/^\/img\/[0-9a-f]{32}\.webp$/u);
+    expect(view.round!.imageSrc).toBe(photo);
     expect(view.round).not.toHaveProperty("credit");
     expect(JSON.stringify(view).toLowerCase()).not.toMatch(/fake spot|test photographer|\/puzzles\/|images\/pz-/u);
 

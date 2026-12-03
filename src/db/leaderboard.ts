@@ -34,10 +34,14 @@ const onBoard = (date: string) => sql`
 `;
 
 /**
- * Beat the AI (#56, #66): images in game `g` the player got right at an
- * earlier zoom level than the AI's first correct guess. The same level is a
- * tie, not a win. An image the AI never got, or wasn't run on
- * (`ai_solved_level` NULL), doesn't count. The same rule as `aiVerdict` in
+ * Beat the AI by solve time (#66, #278): photos in game `g` the player got
+ * right in less time than the AI first did, compared in tenths of a second
+ * rounded down, as the screen shows them ("6.4 s" beats "6.5 s"; two times that
+ * both read "6.5 s" are a tie, not a win). `floor(seconds * 10)` in double
+ * precision is the same arithmetic as `shownTenths` in JavaScript, and both
+ * columns are checked `>= 0`. A photo the AI never got, or wasn't run on
+ * (`ai_solved_seconds` NULL), doesn't count, and nor does a round from before
+ * timed rounds (`seconds` NULL). The same rule as `aiVerdict` in
  * src/game/beat-ai.ts (the round screen and the final screen); change both
  * together.
  */
@@ -45,8 +49,9 @@ const beatAiCount = sql`(
   SELECT count(*)::int FROM game_rounds r JOIN puzzles pz ON pz.id = r.puzzle_id
   WHERE r.game_id = g.id
     AND r.outcome = 'correct'
-    AND pz.ai_solved_level IS NOT NULL
-    AND r.reveal_level_reached < pz.ai_solved_level
+    AND r.seconds IS NOT NULL
+    AND pz.ai_solved_seconds IS NOT NULL
+    AND floor(r.seconds * 10) < floor(pz.ai_solved_seconds * 10)
 )`;
 
 type Row = Record<string, unknown>;
