@@ -3,6 +3,8 @@ import {
   allowedTypos,
   checkGuess,
   exactMatch,
+  isNearMiss,
+  nearMissLimit,
   normalizeGuess,
   typoCount,
   typoDistance,
@@ -193,6 +195,59 @@ describe("checkGuess", () => {
   });
 });
 
+describe("near misses: Did you mean …?", () => {
+  const giraffe = { answer: "Giraffe", acceptedAnswers: ["Giraffes"] };
+  const oval = { answer: "Oval", acceptedAnswers: [] };
+
+  it("allows 1 letter off for answers of 3 or 4 letters, 2 from 5, and none under 3", () => {
+    expect(["tv", "cat", "oval", "tower", "giraffe"].map(nearMissLimit)).toEqual([0, 1, 1, 2, 2]);
+    // Spaces don't count toward the length; accents don't change it.
+    expect(nearMissLimit("la paz")).toBe(2);
+    expect(nearMissLimit("élan")).toBe(1);
+  });
+
+  it("is a near miss within the limit, whatever the first letter", () => {
+    expect(isNearMiss("opal", "oval")).toBe(true);
+    expect(isNearMiss("pesa", "mesa")).toBe(true);
+    expect(isNearMiss("zirafe", "giraffe")).toBe(true);
+    expect(isNearMiss("elysee palase", "élysée palace")).toBe(true);
+  });
+
+  it("isn't a near miss past the limit", () => {
+    expect(isNearMiss("opel", "oval")).toBe(false); // 2 off a 4-letter answer
+    expect(isNearMiss("zirefa", "giraffe")).toBe(false); // 3 off
+    expect(isNearMiss("ox", "tv")).toBe(false);
+    expect(isNearMiss("zebra", "giraffe")).toBe(false);
+  });
+
+  it("stays a wrong guess, and suggests the answer as the puzzle writes it", () => {
+    expect(checkGuess(oval, " OPAL ")).toEqual({ kind: "incorrect", normalizedGuess: "opal", suggestion: "Oval" });
+    expect(checkGuess(giraffe, "zirafe")).toEqual({ kind: "incorrect", normalizedGuess: "zirafe", suggestion: "Giraffe" });
+  });
+
+  it("suggests the canonical answer for a near miss of an alternate, never the alternate", () => {
+    const bridge = { answer: "Golden Gate Bridge", acceptedAnswers: ["GG Bridge"] };
+    expect(checkGuess(bridge, "pg bridge")).toEqual({ kind: "incorrect", normalizedGuess: "pg bridge", suggestion: "Golden Gate Bridge" });
+  });
+
+  it("suggests nothing for a guess that's simply wrong", () => {
+    expect(checkGuess(giraffe, "zebra")).toEqual({ kind: "incorrect", normalizedGuess: "zebra" });
+    expect(checkGuess(giraffe, "zebra")).not.toHaveProperty("suggestion");
+  });
+
+  it("doesn't change what's accepted: a typo the rule forgives is still correct", () => {
+    expect(checkGuess(giraffe, "girafe")).toEqual({ kind: "correct", matched: "Giraffe" });
+  });
+
+  it("is offered under a stricter matcher too", () => {
+    expect(checkGuess(giraffe, "girafe", { matcher: exactMatch })).toEqual({
+      kind: "incorrect",
+      normalizedGuess: "girafe",
+      suggestion: "Giraffe",
+    });
+  });
+});
+
 describe("typo tolerance (#21, #115)", () => {
   const hoover = { answer: "Hoover Tower", acceptedAnswers: [] };
   const oval = { answer: "The Oval", acceptedAnswers: ["Oval"] };
@@ -269,7 +324,9 @@ describe("typo tolerance (#21, #115)", () => {
     ["Paris", [], "aPirs", null], // a swapped start plus another typo is 2, over the 1 allowed
   ] as const)("for %j (alternates %j), %j is %j", (answer, alternates, guess, matched) => {
     const outcome = checkGuess({ answer, acceptedAnswers: [...alternates] }, guess);
-    expect(outcome).toEqual(matched === null ? { kind: "incorrect", normalizedGuess: normalizeGuess(guess) } : { kind: "correct", matched });
+    // Still wrong. A near miss may also carry a suggestion (see "near misses"), which isn't this test's subject.
+    if (matched === null) expect(outcome).toMatchObject({ kind: "incorrect", normalizedGuess: normalizeGuess(guess) });
+    else expect(outcome).toEqual({ kind: "correct", matched });
   });
 
   it.each([
@@ -291,7 +348,9 @@ describe("typo tolerance (#21, #115)", () => {
     ["Stanford Mall", ["Stanford Hall"], "Stanford Hal", null], // "hall" is 4 letters: no typos
   ] as const)("for %j (alternates %j), %j matches the closest answer, %j", (answer, alternates, guess, matched) => {
     const outcome = checkGuess({ answer, acceptedAnswers: [...alternates] }, guess);
-    expect(outcome).toEqual(matched === null ? { kind: "incorrect", normalizedGuess: normalizeGuess(guess) } : { kind: "correct", matched });
+    // Still wrong. A near miss may also carry a suggestion (see "near misses"), which isn't this test's subject.
+    if (matched === null) expect(outcome).toMatchObject({ kind: "incorrect", normalizedGuess: normalizeGuess(guess) });
+    else expect(outcome).toEqual({ kind: "correct", matched });
   });
 
   it("calls the matcher for every answer, so a stricter matcher can reject even an exact match", () => {

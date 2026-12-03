@@ -436,7 +436,8 @@ export function toGameView(
  * A guess outcome as the browser may see it. A correct guess can only happen
  * when the round ends, but `matched` may be an accepted alternate (e.g.
  * "Giraffes"). Accepted answers never leave the server, so the browser gets
- * the canonical answer instead.
+ * the canonical answer instead. A near miss's `suggestion` is already the
+ * canonical answer, and is the one answer sent while a round is played.
  */
 function publicOutcome(outcome: GuessOutcome, puzzle: Puzzle | undefined): GuessOutcome {
   switch (outcome.kind) {
@@ -444,7 +445,10 @@ function publicOutcome(outcome: GuessOutcome, puzzle: Puzzle | undefined): Guess
       if (puzzle === undefined) throw new Error("server-game: correct outcome without a puzzle");
       return { kind: "correct", matched: puzzle.answer };
     case "incorrect":
-      return { kind: "incorrect", normalizedGuess: outcome.normalizedGuess };
+      // A near miss carries the canonical answer on purpose ("Did you mean …?").
+      return outcome.suggestion === undefined
+        ? { kind: "incorrect", normalizedGuess: outcome.normalizedGuess }
+        : { kind: "incorrect", normalizedGuess: outcome.normalizedGuess, suggestion: outcome.suggestion };
     case "empty":
       return { kind: "empty" };
   }

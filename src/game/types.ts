@@ -64,7 +64,11 @@ export type RevealLevel = number;
  */
 export type GuessOutcome =
   | { kind: "correct"; matched: string } // which answer matched, as written in the puzzle
-  | { kind: "incorrect"; normalizedGuess: string }
+  // `suggestion` (near miss): the guess was one or two letters from the answer
+  // without being accepted, so the round shows "Did you mean …?". It is the
+  // puzzle's canonical answer, and the one time an answer reaches the browser
+  // before its round is over. Proposed by Ethan; Jacky owns this type.
+  | { kind: "incorrect"; normalizedGuess: string; suggestion?: string }
   | { kind: "empty" };
 
 /**

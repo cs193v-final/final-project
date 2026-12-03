@@ -303,6 +303,41 @@ describe("guessing", () => {
     expect(screen.getByRole("status")).toHaveTextContent("(2 wrong guesses)");
   });
 
+  describe("a near miss (the server sends the answer as a suggestion)", () => {
+    it("says So close and offers the answer; one press guesses it", () => {
+      const onGuess = vi.fn();
+      render(<TimedRound {...props({ wrongGuesses: 1, lastWrongGuess: "zirafe", suggestion: "Giraffe", onGuess })} />);
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Not it: “zirafe” (1 wrong guess). So close!");
+      expect(status).not.toHaveTextContent("Keep going");
+      const offer = screen.getByRole("button", { name: "Did you mean Giraffe?" });
+      // Not inside the live region: a status shouldn't hold a control.
+      expect(status).not.toContainElement(offer);
+      fireEvent.click(offer);
+      expect(onGuess).toHaveBeenCalledExactlyOnceWith("Giraffe");
+    });
+
+    it("offers nothing after an ordinary wrong guess", () => {
+      render(<TimedRound {...props({ wrongGuesses: 1, lastWrongGuess: "zebra" })} />);
+      expect(screen.getByRole("status")).toHaveTextContent("Keep going.");
+      expect(screen.queryByRole("button", { name: /Did you mean/ })).not.toBeInTheDocument();
+    });
+
+    it("doesn't guess twice while a move is on its way", () => {
+      const onGuess = vi.fn();
+      render(<TimedRound {...props({ wrongGuesses: 1, lastWrongGuess: "zirafe", suggestion: "Giraffe", pending: true, onGuess })} />);
+      const offer = screen.getByRole("button", { name: "Did you mean Giraffe?" });
+      expect(offer).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(offer);
+      expect(onGuess).not.toHaveBeenCalled();
+    });
+
+    it("takes the offer away once the round is over", () => {
+      render(<TimedRound {...props({ phase: "timedOut", wrongGuesses: 1, lastWrongGuess: "zirafe", suggestion: "Giraffe" })} />);
+      expect(screen.queryByRole("button", { name: /Did you mean/ })).not.toBeInTheDocument();
+    });
+  });
+
   it("shakes the photo and flashes red on each new wrong guess", () => {
     fakeMotionSetting(false);
     const animate = fakeAnimate();

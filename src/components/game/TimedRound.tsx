@@ -57,6 +57,8 @@ export type TimedRoundProps = {
   wrongGuesses: number;
   /** The last wrong guess, normalized by the server, for the "Not it" message. */
   lastWrongGuess?: string | undefined;
+  /** The answer, when the last wrong guess was a letter or two off it: shown as "Did you mean …?". */
+  suggestion?: string | undefined;
   /** Once the round is over: what it was, what it earned, and how long it took. */
   result?: { answer: string; points: number; seconds: number; credit?: Puzzle["credit"] | undefined } | undefined;
   /**
@@ -142,6 +144,7 @@ export function TimedRound({
   scoring,
   wrongGuesses,
   lastWrongGuess,
+  suggestion,
   result,
   aiSolvedSeconds = null,
   isLastRound,
@@ -307,6 +310,7 @@ export function TimedRound({
           pending={pending}
           wrongGuesses={wrongGuesses}
           lastWrongGuess={lastWrongGuess}
+          suggestion={suggestion}
           onGuess={onGuess}
         />
       ) : (
@@ -696,12 +700,14 @@ function GuessForm({
   pending,
   wrongGuesses,
   lastWrongGuess,
+  suggestion,
   onGuess,
 }: {
   disabled: boolean;
   pending: boolean;
   wrongGuesses: number;
   lastWrongGuess?: string | undefined;
+  suggestion?: string | undefined;
   onGuess: (guess: string) => void;
 }) {
   const [guess, setGuess] = useState("");
@@ -722,12 +728,15 @@ function GuessForm({
 
   // The count makes each wrong guess change the text, so a screen reader
   // announces a repeated guess too.
+  const wrong = !disabled && !blank && wrongGuesses > 0 && lastWrongGuess !== undefined;
+  // A letter or two off (the server decides): offer the answer instead of "Keep going".
+  const offer = wrong ? suggestion : undefined;
   const message = disabled
     ? "Time's up."
     : blank
       ? "Type a guess first."
-      : wrongGuesses > 0 && lastWrongGuess !== undefined
-        ? `Not it: “${lastWrongGuess}” (${wrongGuesses} wrong ${wrongGuesses === 1 ? "guess" : "guesses"}). Keep going.`
+      : wrong
+        ? `Not it: “${lastWrongGuess}” (${wrongGuesses} wrong ${wrongGuesses === 1 ? "guess" : "guesses"}). ${offer === undefined ? "Keep going." : "So close!"}`
         : "";
 
   return (
@@ -757,14 +766,22 @@ function GuessForm({
           </Button>
         </div>
       </form>
-      <p role="status" aria-live="polite" className="flex min-h-6 items-start gap-2 font-semibold text-rust">
-        {message && !disabled && !blank ? (
-          <span aria-hidden="true" className="font-bold">
-            ✗
-          </span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p role="status" aria-live="polite" className="flex min-h-6 items-start gap-2 font-semibold text-rust">
+          {message && !disabled && !blank ? (
+            <span aria-hidden="true" className="font-bold">
+              ✗
+            </span>
+          ) : null}
+          <span>{message}</span>
+        </p>
+        {offer !== undefined ? (
+          // Outside the status: a live region shouldn't hold a control. One press guesses the answer.
+          <Button variant="secondary" disabled={pending} onClick={() => onGuess(offer)} className="text-sm">
+            Did you mean {offer}?
+          </Button>
         ) : null}
-        <span>{message}</span>
-      </p>
+      </div>
     </section>
   );
 }

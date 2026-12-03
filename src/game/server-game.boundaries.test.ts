@@ -147,6 +147,28 @@ describe("many wrong guesses", () => {
 });
 
 describe("lastOutcome is the outcome of the last accepted action only", () => {
+  it("carries the answer after a near miss, for Did you mean …?, and never an alternate", async () => {
+    const first = PUZZLES[0]!;
+    const { deps } = setup();
+    let view = await play(deps, await startGame(deps, PACK, ALICE, CONFIG), { type: "start" });
+
+    // Two letters off the answer: wrong, with the answer as a suggestion.
+    const near = `zz${first.answer.slice(2)}`;
+    view = await play(deps, view, { type: "guess", guess: near });
+    expect(view.round?.state).toBe("playing");
+    expect(view.round?.wrongGuesses).toBe(1);
+    expect(view.lastOutcome).toEqual({ kind: "incorrect", normalizedGuess: near.toLowerCase(), suggestion: first.answer });
+
+    // An ordinary wrong guess sends no answer.
+    view = await play(deps, view, { type: "guess", guess: WRONG });
+    expect(view.lastOutcome).toEqual({ kind: "incorrect", normalizedGuess: WRONG });
+    expect(JSON.stringify(view)).not.toContain(first.answer);
+
+    // Guessing the suggestion ends the round as correct.
+    view = await play(deps, view, { type: "guess", guess: first.answer });
+    expect(view.round?.state).toBe("correct");
+  });
+
   it("survives a rejected action, and is cleared by an accepted one that isn't a guess", async () => {
     const { deps, store } = setup();
     let view = await startGame(deps, PACK, ALICE, CONFIG);
