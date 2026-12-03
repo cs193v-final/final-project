@@ -20,7 +20,7 @@ node_modules/
 .next/
 
 # Private puzzle content for the seed script (#52). Git-ignored, but deploys upload from disk.
-content/
+content
 
 # CLIP's downloaded model (#56), about 580 MB. Scripts only; its install is covered by node_modules/ above.
 tools/clip/.cache/

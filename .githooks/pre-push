@@ -25,8 +25,9 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   fi
 
   rc=0
+  # -m: also scan what a merge commit adds (e.g. a secret typed while resolving a conflict, #348).
   gitleaks git --redact --no-banner --verbose --exit-code "$GITLEAKS_LEAK_EXIT" \
-    --config "$config" --log-opts="$range" || rc=$?
+    --config "$config" --log-opts="-m $range" || rc=$?
 
   if [ "$rc" -eq "$GITLEAKS_LEAK_EXIT" ]; then
     echo >&2

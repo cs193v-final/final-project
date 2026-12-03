@@ -108,6 +108,13 @@ describe(".github/CODEOWNERS", () => {
     expect(ownersOf(path)).toEqual(AUTH);
   });
 
+  it.each([".gitleaks.toml", ".gitleaksignore", ".githooks/pre-push", ".github/workflows/ci.yml", ".github/CODEOWNERS"])(
+    "%s (secret scanning and CI, #348) is owned by Jacky and Joseph",
+    (path) => {
+      expect(ownersOf(path)).toEqual(DB);
+    },
+  );
+
   it.each(["src/game/guess.ts", "src/app/page.tsx", "scripts/preview-levels.ts", "package.json"])(
     "%s has no code owner",
     (path) => {

@@ -1,5 +1,6 @@
-# Code owners (#184). With "Require review from Code Owners" on for `main`, a PR
-# that touches one of these paths needs an approval from one of its owners.
+# Code owners (#184). GitHub asks these owners to review a PR that touches their
+# paths. Their approval is only required once "Require review from Code Owners"
+# is turned on in the `main` ruleset; it is off for now (audit N6, #348).
 # A PR author can't approve their own PR, so two owners per path lets each one
 # review the other's database changes (AGENTS.md: database oversight).
 #
@@ -32,3 +33,11 @@
 # Accounts, sessions and encryption: the database owners plus Ethan.
 /src/auth/                       @Hombobow @Joseph-G-McD @ethanyng
 /src/crypto/                     @Hombobow @Joseph-G-McD @ethanyng
+
+# Secret scanning and CI (#184, #88): the gitleaks config and allowlist, the git
+# hooks, and the workflows. A PR's scan runs with that PR's own copy of these,
+# so a change to them needs a CI owner's review (audit N6, #348).
+/.gitleaks.toml                  @Hombobow @Joseph-G-McD
+/.gitleaksignore                 @Hombobow @Joseph-G-McD
+/.githooks/                      @Hombobow @Joseph-G-McD
+/.github/                        @Hombobow @Joseph-G-McD
