@@ -199,10 +199,11 @@ describe("near misses: Did you mean …?", () => {
   const giraffe = { answer: "Giraffe", acceptedAnswers: ["Giraffes"] };
   const oval = { answer: "Oval", acceptedAnswers: [] };
 
-  it("allows 1 letter off for answers of 3 or 4 letters, 2 from 5, and none under 3", () => {
-    expect(["tv", "cat", "oval", "tower", "giraffe"].map(nearMissLimit)).toEqual([0, 1, 1, 2, 2]);
+  it("allows 1 letter off for answers of 3 to 6 letters, 2 from 7, and none under 3", () => {
+    expect(["tv", "cat", "oval", "tower", "banana", "giraffe"].map(nearMissLimit)).toEqual([0, 1, 1, 1, 1, 2]);
     // Spaces don't count toward the length; accents don't change it.
-    expect(nearMissLimit("la paz")).toBe(2);
+    expect(nearMissLimit("la paz")).toBe(1);
+    expect(nearMissLimit("la paz bo")).toBe(2);
     expect(nearMissLimit("élan")).toBe(1);
   });
 
@@ -217,6 +218,11 @@ describe("near misses: Did you mean …?", () => {
     expect(isNearMiss("opel", "oval")).toBe(false); // 2 off a 4-letter answer
     expect(isNearMiss("zirefa", "giraffe")).toBe(false); // 3 off
     expect(isNearMiss("ox", "tv")).toBe(false);
+    // Two edits of a short word are usually another word, not a slip (review of #358).
+    expect(isNearMiss("melon", "lemon")).toBe(false);
+    // One letter off still counts, even when it happens to be a word.
+    expect(isNearMiss("demon", "lemon")).toBe(true);
+    expect(isNearMiss("lemom", "lemon")).toBe(true);
     expect(isNearMiss("zebra", "giraffe")).toBe(false);
   });
 

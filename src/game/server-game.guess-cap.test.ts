@@ -77,6 +77,20 @@ describe("MAX_WRONG_GUESSES_PER_ROUND (#209)", () => {
     expect(view.lastOutcome).toMatchObject({ kind: "incorrect" });
   });
 
+  it("offers no Did you mean …? when the 50th wrong guess is a near miss, since the 51st would be refused", async () => {
+    const s = setup();
+    const answer = PUZZLES[0]!.answer;
+    const near = `zz${answer.slice(2)}`;
+    let view = await play(s.deps, await startGame(s.deps, PACK, ALICE, CONFIG), { type: "start" });
+    view = await wrongGuesses(s.deps, view, MAX_WRONG_GUESSES_PER_ROUND - 2);
+    view = await play(s.deps, view, { type: "guess", guess: near });
+    expect(view.lastOutcome).toHaveProperty("suggestion", answer); // the 49th: still offered
+    view = await play(s.deps, view, { type: "guess", guess: near });
+    expect(view.round?.wrongGuesses).toBe(MAX_WRONG_GUESSES_PER_ROUND);
+    expect(view.lastOutcome).toEqual({ kind: "incorrect", normalizedGuess: near.toLowerCase() });
+    expect(JSON.stringify(view)).not.toContain(answer);
+  });
+
   it("refuses the 51st with GuessLimitError (an InvalidGameActionError) and changes nothing", async () => {
     const { deps, store, view } = await atCap();
     const before = store.raw(view.gameId);

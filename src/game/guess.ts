@@ -193,13 +193,18 @@ export const typoTolerantMatch: AnswerMatcher = (guess, answer) => typoCount(gue
 
 /**
  * How many letters off a wrong guess may be and still get "Did you mean …?":
- * none for answers under 3 letters, 1 up to 4 letters ("opal" for "Oval"), 2
- * from 5 ("zirafe" for "Giraffe"). Counted over the answer's letters and
+ * none for answers under 3 letters, 1 up to 6 letters ("opal" for "Oval"), 2
+ * from 7 ("zirafe" for "Giraffe"). Counted over the answer's letters and
  * digits, without its spaces.
+ *
+ * 2 only from 7 letters: two edits of a shorter word are often another word
+ * ("melon" and "demon" are both 2 from "Lemon"), and a player who names
+ * something else shouldn't be handed the answer (Darian's check against the
+ * real packs, review of #358).
  */
 export function nearMissLimit(normalizedAnswer: string): number {
   const length = [...stripAccents(normalizedAnswer).replace(/ /gu, "")].length;
-  if (length >= 5) return 2;
+  if (length >= 7) return 2;
   if (length >= 3) return 1;
   return 0;
 }

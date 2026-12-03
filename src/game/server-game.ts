@@ -421,7 +421,12 @@ export function toGameView(
       curve: state.scoring.curve,
     },
   };
-  if (state.lastOutcome !== null) view.lastOutcome = publicOutcome(state.lastOutcome, puzzles[state.index]);
+  if (state.lastOutcome !== null) {
+    const outcome = publicOutcome(state.lastOutcome, puzzles[state.index]);
+    // At the wrong-guess cap every guess is refused, the suggestion too: don't offer it.
+    const capped = !state.finished && state.round.wrongGuesses >= MAX_WRONG_GUESSES_PER_ROUND;
+    view.lastOutcome = capped && outcome.kind === "incorrect" ? { kind: "incorrect", normalizedGuess: outcome.normalizedGuess } : outcome;
+  }
   // Only once every round is over, so no answer is ever in a view while a round is played.
   if (state.finished) {
     view.answers = puzzles.map((p) => p.answer);
