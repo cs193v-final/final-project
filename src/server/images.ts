@@ -11,6 +11,16 @@ import { getImageFile, type AnyDb } from "@/db/images";
 
 const FILE_NAME = /^([0-9a-f]{32})\.webp$/;
 
+/**
+ * Whether `url` is exactly `/img/<file>`, as the server hands it out: no query
+ * string (checked on the string, since `URL.search` is "" for a bare `?`) and no
+ * percent-encoding (`URL.pathname` keeps it as sent).
+ */
+function isExactImageUrl(url: string, file: string): boolean {
+  if (url.includes("?")) return false;
+  return new URL(url).pathname === `/img/${file}`;
+}
+
 /** A year, the longest cache lifetime browsers honour. */
 const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
 
@@ -23,16 +33,25 @@ function notFound(): Response {
 }
 
 /**
- * The response for `GET /img/<file>`. Anything but `<32 hex>.webp` is a 404
- * before `connect` is even called, so junk requests never open a database client.
+ * The response for `GET /img/<file>`. Anything but `<32 hex>.webp`, spelled
+ * exactly that way, is a 404 before `connect` is even called, so junk requests
+ * never open a database client.
  *
- * `search` is the request's query string. Image URLs never have one, and the
- * CDN caches each query string separately, so `?n=1`, `?n=2`, … would each
- * skip the cache and read the image from the database (security audit M5,
- * #95). Any query string is a 404 without a database read.
+ * `url` is the request's URL (`request.url`). Image URLs are only ever handed
+ * out in one spelling. A CDN that caches other spellings separately would let
+ * each one skip the cache and read the image from the database, so, without a
+ * database read, these are a 404:
+ * - any query string: `?n=1`, `?n=2`, … (security audit M5, #95);
+ * - percent-encoding in the path, such as `/img/%37….webp` or `/img/…%2ewebp`.
+ *   Next decodes those into the same `file`, but `request.url` keeps them as
+ *   sent (final security audit N2, #347).
+ *
+ * Next itself drops a bare trailing `?` and resolves `..` segments before the
+ * route runs, so those can't be told apart here. Vercel's CDN caches a bare `?`
+ * with the plain URL and doesn't route `..` at all (checked on production, Dec 3).
  */
-export async function imageResponse(connect: () => AnyDb, file: string, search = ""): Promise<Response> {
-  if (search !== "") return notFound();
+export async function imageResponse(connect: () => AnyDb, file: string, url: string): Promise<Response> {
+  if (!isExactImageUrl(url, file)) return notFound();
   const id = FILE_NAME.exec(file)?.[1];
   if (id === undefined) return notFound();
   const image = await getImageFile(connect(), id);

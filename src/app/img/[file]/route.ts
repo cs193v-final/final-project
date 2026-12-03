@@ -4,5 +4,5 @@ import { imageResponse } from "@/server/images";
 
 export async function GET(request: Request, ctx: RouteContext<"/img/[file]">): Promise<Response> {
   const { file } = await ctx.params;
-  return imageResponse(getDb, file, new URL(request.url).search);
+  return imageResponse(getDb, file, request.url);
 }
