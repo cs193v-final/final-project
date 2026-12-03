@@ -421,7 +421,12 @@ export function toGameView(
       curve: state.scoring.curve,
     },
   };
-  if (state.lastOutcome !== null) view.lastOutcome = publicOutcome(state.lastOutcome, puzzles[state.index]);
+  if (state.lastOutcome !== null) {
+    const outcome = publicOutcome(state.lastOutcome, puzzles[state.index]);
+    // At the wrong-guess cap every guess is refused, the suggestion too: don't offer it.
+    const capped = !state.finished && state.round.wrongGuesses >= MAX_WRONG_GUESSES_PER_ROUND;
+    view.lastOutcome = capped && outcome.kind === "incorrect" ? { kind: "incorrect", normalizedGuess: outcome.normalizedGuess } : outcome;
+  }
   // Only once every round is over, so no answer is ever in a view while a round is played.
   if (state.finished) {
     view.answers = puzzles.map((p) => p.answer);
@@ -436,7 +441,8 @@ export function toGameView(
  * A guess outcome as the browser may see it. A correct guess can only happen
  * when the round ends, but `matched` may be an accepted alternate (e.g.
  * "Giraffes"). Accepted answers never leave the server, so the browser gets
- * the canonical answer instead.
+ * the canonical answer instead. A near miss's `suggestion` is already the
+ * canonical answer, and is the one answer sent while a round is played.
  */
 function publicOutcome(outcome: GuessOutcome, puzzle: Puzzle | undefined): GuessOutcome {
   switch (outcome.kind) {
@@ -444,7 +450,10 @@ function publicOutcome(outcome: GuessOutcome, puzzle: Puzzle | undefined): Guess
       if (puzzle === undefined) throw new Error("server-game: correct outcome without a puzzle");
       return { kind: "correct", matched: puzzle.answer };
     case "incorrect":
-      return { kind: "incorrect", normalizedGuess: outcome.normalizedGuess };
+      // A near miss carries the canonical answer on purpose ("Did you mean …?").
+      return outcome.suggestion === undefined
+        ? { kind: "incorrect", normalizedGuess: outcome.normalizedGuess }
+        : { kind: "incorrect", normalizedGuess: outcome.normalizedGuess, suggestion: outcome.suggestion };
     case "empty":
       return { kind: "empty" };
   }

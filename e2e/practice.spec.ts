@@ -167,6 +167,22 @@ test("plays the practice game from the start screen to the final score and again
   await actions.expectNoAnswer(first);
 });
 
+test("a guess a letter or two off gets Did you mean …?, and one press takes the answer", async ({ page }) => {
+  const first = puzzleAt(0);
+  await page.goto("/play");
+  await startRound(page);
+  // Two letters off: still a wrong guess, but the server offers the answer.
+  const near = `zz${first.answer.slice(2)}`;
+  await guess(page, near);
+  await expect(status(page)).toContainText(`Not it: “${near.toLowerCase()}” (1 wrong guess). So close!`);
+  const offer = page.getByRole("button", { name: `Did you mean ${first.answer}?` });
+  await expect(offer).toBeVisible();
+  await expect(offer).toBeInViewport({ ratio: 1 });
+  await offer.click();
+  await expect(status(page)).toContainText(`Correct! It's ${first.answer}.`);
+  await expect(page.getByRole("button", { name: /Did you mean/ })).toHaveCount(0);
+});
+
 test("a refresh resumes the game, and the page HTML has no answer for the round being played", async ({ page }) => {
   const first = puzzleAt(0);
   await page.goto("/play");

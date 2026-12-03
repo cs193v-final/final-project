@@ -191,6 +191,37 @@ export function typoCount(normalizedGuess: string, normalizedAnswer: string): nu
  */
 export const typoTolerantMatch: AnswerMatcher = (guess, answer) => typoCount(guess, answer) !== undefined;
 
+/**
+ * How many letters off a wrong guess may be and still get "Did you mean …?":
+ * none for answers under 3 letters, 1 up to 6 letters ("opal" for "Oval"), 2
+ * from 7 ("zirafe" for "Giraffe"). Counted over the answer's letters and
+ * digits, without its spaces.
+ *
+ * 2 only from 7 letters: two edits of a shorter word are often another word
+ * ("melon" and "demon" are both 2 from "Lemon"), and a player who names
+ * something else shouldn't be handed the answer (Darian's check against the
+ * real packs, review of #358).
+ */
+export function nearMissLimit(normalizedAnswer: string): number {
+  const length = [...stripAccents(normalizedAnswer).replace(/ /gu, "")].length;
+  if (length >= 7) return 2;
+  if (length >= 3) return 1;
+  return 0;
+}
+
+/**
+ * Whether a normalized guess is a near miss of a normalized answer: within
+ * `nearMissLimit` edits (`typoDistance`, accents ignored). Looser than
+ * `typoTolerantMatch` on purpose: it has no first-letter or per-word rule, so
+ * it also catches what that rule refuses ("opal" / "Oval", "Pesa" / "Mesa").
+ * A near miss is still a wrong guess; it only earns a suggestion.
+ */
+export function isNearMiss(normalizedGuess: string, normalizedAnswer: string): boolean {
+  const max = nearMissLimit(normalizedAnswer);
+  if (max === 0) return false;
+  return typoDistance(stripAccents(normalizedGuess), stripAccents(normalizedAnswer), max) <= max;
+}
+
 export type CheckGuessOptions = {
   matcher?: AnswerMatcher;
 };
@@ -201,6 +232,10 @@ export type CheckGuessOptions = {
  * accepts, the closest wins: an exact match first, then the fewest typos, then
  * the canonical answer before alternates. `matched` is that answer as written
  * in the puzzle, so a player who made a typo sees the right spelling.
+ *
+ * A guess no answer accepts is `incorrect`. If it's a near miss of one
+ * (`isNearMiss`), the outcome also carries `suggestion`, the canonical answer,
+ * for the round's "Did you mean …?".
  */
 export function checkGuess(
   puzzle: Pick<Puzzle, "answer" | "acceptedAnswers">,
@@ -210,12 +245,18 @@ export function checkGuess(
   const normalizedGuess = normalizeGuess(guess);
   if (normalizedGuess === "") return { kind: "empty" };
 
-  const accepted = [puzzle.answer, ...puzzle.acceptedAnswers]
+  const candidates = [puzzle.answer, ...puzzle.acceptedAnswers]
     .map((candidate) => ({ candidate, normalized: normalizeGuess(candidate) }))
-    .filter((c) => c.normalized !== "" && matcher(normalizedGuess, c.normalized));
+    .filter((c) => c.normalized !== "");
+  const accepted = candidates.filter((c) => matcher(normalizedGuess, c.normalized));
   const exact = accepted.find((c) => c.normalized === normalizedGuess);
   if (exact) return { kind: "correct", matched: exact.candidate };
-  if (accepted.length === 0) return { kind: "incorrect", normalizedGuess };
+  if (accepted.length === 0) {
+    // A near miss of the answer or of an alternate suggests the canonical
+    // answer: alternates never leave the server.
+    const near = candidates.some((c) => isNearMiss(normalizedGuess, c.normalized));
+    return near ? { kind: "incorrect", normalizedGuess, suggestion: puzzle.answer } : { kind: "incorrect", normalizedGuess };
+  }
   if (accepted.length === 1) return { kind: "correct", matched: accepted[0]!.candidate };
 
   // Rarely more than one: typos under the #21 rule, or plain edit distance

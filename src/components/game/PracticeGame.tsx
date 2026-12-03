@@ -293,6 +293,7 @@ export function PracticeGame({
   const over = round.state === "correct" || round.state === "timedOut";
   const roundResult = over ? view.results[round.position - 1] : undefined;
   const lastWrongGuess = view.lastOutcome?.kind === "incorrect" ? view.lastOutcome.normalizedGuess : undefined;
+  const suggestion = view.lastOutcome?.kind === "incorrect" ? view.lastOutcome.suggestion : undefined;
 
   // Rounds guessed in a row, this one included once it's over. A time-out ends it.
   const streak = correctStreak(view.results.map((r) => r.outcome));
@@ -328,6 +329,7 @@ export function PracticeGame({
         scoring={view.scoring}
         wrongGuesses={round.wrongGuesses}
         lastWrongGuess={lastWrongGuess}
+        suggestion={suggestion}
         result={
           over && roundResult && round.answer !== undefined
             ? { answer: round.answer, points: roundResult.points, seconds: roundResult.seconds, credit: round.credit }
