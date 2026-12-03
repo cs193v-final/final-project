@@ -24,7 +24,7 @@ The server checks every guess and keeps the score, and the answer only reaches t
 - **Stanford** (`/stanford`): campus spots, flags and mascots. Play as often as you like.
 - **Practice** (`/play`): three sample photos. Play as often as you like.
 - **Beat the AI** (every mode): an open-source image model (CLIP) watched each photo clear up ahead of time, frame by frame. The round shows when it named the photo ("The AI got this at 11.5 s. Can you beat it?"), and the final score counts how many you beat it on.
-- **Leaderboard** (`/leaderboard`): today's daily, the top 10 plus your own rank, with how many photos each player beat the AI on. Log in to see it.
+- **Leaderboard** (`/leaderboard`): today's daily, the top 10, with how many photos each player beat the AI on. Anyone can look. Log in before you play to be on it and to see your own rank.
 - **Streaks:** how many days in a row you've played the daily, on the home screen and the daily result, once you're logged in.
 - **Accounts** (`/register`, `/login`, `/account`): a username and a password. You can change your password or delete your account. Usernames are stored encrypted.
 
@@ -34,7 +34,7 @@ Every photo is openly licensed and credited, on its round and on `/credits` once
 
 | Who | What they owned |
 |---|---|
-| Darian (`darian07-o`) | The first six reveal effects and drawing them on the round screen; CLIP and Beat the AI (the solver, the target on each round, the count on the final score and the leaderboard); loading the photo before the clock starts; home and navigation; answer feedback; error pages; the security audit; the project brief |
+| Darian (`darian07-o`) | The first six reveal effects and drawing them on the round screen; CLIP and Beat the AI (the solver, the target on each round, the count on the final score and the leaderboard); loading the photo before the clock starts; home and navigation; answer feedback; error pages; the security audit and `AI-EVALS.md`; the project brief |
 | Joseph (`Joseph-G-McD`) | Puzzle packs and the seed script; the daily challenge (intro, play, result and share); the image picker (find, download, review page and export); the kaleidoscope and shards effects, and the thermal effect's final look; the photo credits page; `ENCRYPTION.md` |
 | Ethan (`ethanyng`) | Accounts and encryption; scoring and the timed round screen (timer, live score, sounds, streak and speed badges); the leaderboard; the name and the Picture Island look; accessibility; the end-to-end tests; the daily's image card |
 | Jacky (`Hombobow`) | The database, its schema and migrations; server-side games and timed scoring on the server; rate limits; streaks; Stanford mode; CI, the secret-scanning hooks, Vercel and Neon, and deploys; `COST-CONTROLS.md` and `SECRETS.md` |
@@ -47,6 +47,7 @@ Every photo is openly licensed and credited, on its round and on `/credits` once
 - [ENCRYPTION.md](ENCRYPTION.md): what we encrypt and how.
 - [COST-CONTROLS.md](COST-CONTROLS.md): the services we use (all on free plans), their limits, and our rate limits.
 - [SECURITY-AUDIT.md](SECURITY-AUDIT.md): the security audit and what we fixed.
+- [AI-EVALS.md](AI-EVALS.md): how we evaluated the AI behind Beat the AI: CLIP's solve times and answer matching.
 - [`user-tests/`](user-tests/): notes from our user tests, one file per feature.
 - [AGENTS.md](AGENTS.md): rules for coding agents.
 
