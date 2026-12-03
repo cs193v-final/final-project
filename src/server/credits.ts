@@ -6,6 +6,7 @@ import { cacheLife } from "next/cache";
 import { getDb } from "@/db";
 import { getPastDailyCredits } from "@/db/credits";
 import type { DailyCredits } from "@/game/credits";
+import { assertNotFutureDate } from "@/game/daily-date";
 
 import { dailyDateAt } from "./daily";
 
@@ -18,8 +19,15 @@ export async function loadPastDailyCredits(now = new Date()): Promise<DailyCredi
   return cachedCredits(dailyDateAt(now));
 }
 
-async function cachedCredits(today: string): Promise<DailyCredits[]> {
+/**
+ * Exported for tests. Next can also run it directly as a Server Action with
+ * any argument, so it refuses a future or malformed date itself (audit N11,
+ * #350): otherwise a future date would list the credits of dailies not yet
+ * played.
+ */
+export async function cachedCredits(today: string): Promise<DailyCredits[]> {
   "use cache";
   cacheLife("minutes");
+  assertNotFutureDate(today, dailyDateAt(new Date()));
   return getPastDailyCredits(getDb(), today);
 }

@@ -95,6 +95,20 @@ export function assertDailyDate(date: string): void {
 }
 
 /**
+ * Throws a RangeError unless `date` is a real "YYYY-MM-DD" date no later than
+ * `today`. For `"use cache"` functions keyed by a date (audit N11, #350): Next
+ * can run one directly as a Server Action with any argument, so each refuses a
+ * future or malformed date itself instead of trusting its caller. A thrown
+ * error isn't cached.
+ */
+export function assertNotFutureDate(date: unknown, today: string): asserts date is string {
+  if (typeof date !== "string") throw new RangeError("Invalid daily date: expected a YYYY-MM-DD string");
+  assertDailyDate(date);
+  // Valid YYYY-MM-DD strings sort like the dates they name.
+  if (date > today) throw new RangeError(`Daily date "${date}" is after today`);
+}
+
+/**
  * Checks `config` and returns the formatter for its time zone. The config may
  * come from JSON or the database, so its types are checked at runtime too: a
  * missing time zone would otherwise silently fall back to the host's zone.
