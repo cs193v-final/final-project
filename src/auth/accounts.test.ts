@@ -12,6 +12,7 @@ import { deleteExpiredRateLimits, deleteExpiredSessions, deleteSession, findLogi
 import * as schema from "@/db/schema";
 
 import {
+  accountSessionKey,
   accountUserKey,
   changePassword,
   deleteAccount,
@@ -65,6 +66,8 @@ beforeEach(async () => {
 const T0 = new Date("2026-11-17T12:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const req = (ip: string | null = "203.0.113.7", now = T0, device: string | null = null) => ({ ip, now, device });
+/** A request made while logged in with the session token `session` (the account actions, #349). */
+const inSession = (session: string, ip: string | null = "203.0.113.7", now = T0) => ({ ...req(ip, now), session });
 const PASSWORD = "correct horse battery";
 
 function expectOk<R extends AuthResult | ChangePasswordResult>(result: R): Extract<R, { ok: true }> {
@@ -614,12 +617,65 @@ describe("changing the password (#234)", () => {
     expect(await rows("SELECT * FROM rate_limits")).toEqual(before); // refused before the database
   });
 
-  it(`allows ${RATE_LIMITS.accountPerUser.max} tries per account per window, even from different addresses`, async () => {
-    for (let i = 0; i < RATE_LIMITS.accountPerUser.max; i++) {
-      expect(await change("wrong pass", NEW_PASSWORD, req(`198.51.100.${i}`))).toMatchObject({ reason: "wrong-credentials" });
-    }
-    expect(await change(PASSWORD, NEW_PASSWORD, req("198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
-    expectOk(await change(PASSWORD, NEW_PASSWORD, req("198.51.100.99", at(RATE_LIMITS.accountPerUser.windowMs + 1))));
+  describe("limits per session and per account (final audit N4, #349)", () => {
+    const THIEF = "stolen-session-token";
+    const OWNER = "owners-session-token";
+
+    it(`allows ${RATE_LIMITS.accountPerSession.max} tries per session per window, even from different addresses and with the right password`, async () => {
+      for (let i = 0; i < RATE_LIMITS.accountPerSession.max; i++) {
+        expect(await change("wrong pass", NEW_PASSWORD, inSession(THIEF, `198.51.100.${i}`))).toMatchObject({ reason: "wrong-credentials" });
+      }
+      expect(await change(PASSWORD, NEW_PASSWORD, inSession(THIEF, "198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
+      const later = at(RATE_LIMITS.accountPerSession.windowMs + 1);
+      expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(THIEF, "198.51.100.99", later)));
+    });
+
+    it("a stolen session's wrong tries can't stop the owner changing the password from their own session", async () => {
+      // Real sessions: the thief holds the sign-up one, and the owner logs in on another browser.
+      const stolen = session;
+      const owners = expectOk(await login(db, { username: "Ethan", password: PASSWORD }, req("192.0.2.2"))).session.token;
+      // Well past the session's limit: the extra tries mustn't count against the account either.
+      for (let i = 0; i < RATE_LIMITS.accountPerUser.max + 5; i++) {
+        await change("wrong pass", NEW_PASSWORD, inSession(stolen, "198.51.100.66"));
+      }
+      expect(await change("wrong pass", NEW_PASSWORD, inSession(stolen, "198.51.100.66"))).toMatchObject({ reason: "rate-limited" });
+      const counts = await rows<{ key: string; count: number }>("SELECT key, count FROM rate_limits");
+      expect(counts.find((r) => r.key === accountUserKey(vault, user.id))?.count).toBe(RATE_LIMITS.accountPerSession.max);
+      expect(await findSessionUser(db, sha256Hex(stolen), T0)).toEqual(user); // still live until the owner acts
+
+      // The owner still gets in, which ends every session, the stolen one included.
+      const changed = expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(owners)));
+      expect(await findSessionUser(db, sha256Hex(stolen), T0)).toBeNull();
+      expect(await findSessionUser(db, sha256Hex(owners), T0)).toBeNull();
+      expect(await findSessionUser(db, sha256Hex(changed.session.token), T0)).toEqual(user);
+    });
+
+    it(`allows ${RATE_LIMITS.accountPerUser.max} tries per account per window, across sessions`, async () => {
+      for (let i = 0; i < RATE_LIMITS.accountPerUser.max; i++) {
+        const session = `session-${Math.floor(i / RATE_LIMITS.accountPerSession.max)}`;
+        expect(await change("wrong pass", NEW_PASSWORD, inSession(session, `198.51.100.${i}`))).toMatchObject({ reason: "wrong-credentials" });
+      }
+      expect(await change(PASSWORD, NEW_PASSWORD, inSession(OWNER, "198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
+      expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(OWNER, "198.51.100.99", at(RATE_LIMITS.accountPerUser.windowMs + 1))));
+    });
+
+    it(`holds a request without a session token to ${RATE_LIMITS.accountPerSession.max} tries on the account's count`, async () => {
+      for (let i = 0; i < RATE_LIMITS.accountPerSession.max; i++) {
+        expect(await change("wrong pass", NEW_PASSWORD, req(`198.51.100.${i}`))).toMatchObject({ reason: "wrong-credentials" });
+      }
+      expect(await change(PASSWORD, NEW_PASSWORD, req("198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
+    });
+
+    it("stores the session token only as a keyed hash, and clears its count once the password changes", async () => {
+      await change("wrong pass", NEW_PASSWORD, inSession(THIEF));
+      const keys = async () => (await rows<{ key: string }>("SELECT key FROM rate_limits")).map((r) => r.key);
+      expect(await keys()).toContain(accountSessionKey(vault, THIEF));
+      expect(JSON.stringify(await rows("SELECT * FROM rate_limits"))).not.toContain(THIEF);
+
+      expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(THIEF)));
+      expect(await keys()).not.toContain(accountSessionKey(vault, THIEF));
+      expect(await keys()).not.toContain(accountUserKey(vault, user.id));
+    });
   });
 
   it(`allows ${RATE_LIMITS.accountPerIp.max} tries per address per window, across accounts`, async () => {
@@ -723,12 +779,15 @@ describe("deleting the account (#234)", () => {
     expect(await trusts("ethan", device)).toBe(false);
   });
 
-  it(`shares the ${RATE_LIMITS.accountPerUser.max}-try limit with password changes`, async () => {
-    for (let i = 0; i < RATE_LIMITS.accountPerUser.max; i++) {
-      await changePassword(db, user.id, { current: "wrong pass", password: "a brand new passphrase" }, req(`198.51.100.${i}`));
+  it(`shares the ${RATE_LIMITS.accountPerSession.max}-try limit per session with password changes, and it doesn't stop the owner's own session (#349)`, async () => {
+    for (let i = 0; i < RATE_LIMITS.accountPerSession.max; i++) {
+      await changePassword(db, user.id, { current: "wrong pass", password: "a brand new passphrase" }, inSession("stolen", `198.51.100.${i}`));
     }
-    expect(await remove(PASSWORD, "Ethan", req("198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
+    expect(await remove(PASSWORD, "Ethan", inSession("stolen", "198.51.100.99"))).toMatchObject({ reason: "rate-limited" });
     expect(await rows("SELECT * FROM users")).toHaveLength(1);
+
+    expect(await remove(PASSWORD, "Ethan", inSession("owners"))).toEqual({ ok: true });
+    expect(await rows("SELECT * FROM users")).toHaveLength(0);
   });
 });
 

@@ -25,6 +25,7 @@ import {
   getCurrentUser,
   requestDeviceToken,
   requestIp,
+  requestSessionToken,
   setDeviceCookie,
   setSessionCookie,
 } from "@/auth/session";
@@ -141,7 +142,7 @@ export async function changePasswordAction(_prev: PasswordFormState, formData: F
   const now = new Date();
   let result: ChangePasswordResult;
   try {
-    result = await changePassword(getDb, userId, { current: formData.get("current"), password: formData.get("password") }, { ip: await requestIp(), now });
+    result = await changePassword(getDb, userId, { current: formData.get("current"), password: formData.get("password") }, { ip: await requestIp(), now, session: await requestSessionToken() });
   } catch (error) {
     console.error(`password change failed: ${errorSummary(error)}`);
     return { errors: {}, message: UNAVAILABLE };
@@ -166,7 +167,7 @@ export async function deleteAccountAction(_prev: DeleteFormState, formData: Form
   if (!userId) return { errors: {}, message: UNAVAILABLE };
   let result: DeleteAccountResult;
   try {
-    result = await deleteAccount(getDb, userId, { current: formData.get("current"), confirm: formData.get("confirm") }, { ip: await requestIp(), now: new Date() });
+    result = await deleteAccount(getDb, userId, { current: formData.get("current"), confirm: formData.get("confirm") }, { ip: await requestIp(), now: new Date(), session: await requestSessionToken() });
   } catch (error) {
     console.error(`account delete failed: ${errorSummary(error)}`);
     return { errors: {}, message: UNAVAILABLE };

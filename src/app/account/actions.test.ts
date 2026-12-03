@@ -44,6 +44,7 @@ vi.mock("@/auth/session", async (importOriginal) => ({
   getCurrentUser,
   endSession: vi.fn(async () => {}),
   requestIp: async () => "203.0.113.7",
+  requestSessionToken: async () => "session-from-cookie",
   requestDeviceToken: async () => "device-from-cookie",
 }));
 vi.mock("@/auth/accounts", () => ({ DEVICE_TOKEN_DAYS: 365, login, register, changePassword, deleteAccount }));
@@ -229,7 +230,8 @@ describe("changing the password and deleting the account (#234)", () => {
       expect.anything(),
       "u1",
       { current: "old one here", password: "a new password" },
-      expect.objectContaining({ ip: "203.0.113.7" }),
+      // The session it's logged in with, for the per-session limit (#349).
+      expect.objectContaining({ ip: "203.0.113.7", session: "session-from-cookie" }),
     );
 
     getCurrentUser.mockResolvedValueOnce(null);
@@ -267,7 +269,12 @@ describe("changing the password and deleting the account (#234)", () => {
   it("after deleting the account, clears the cookies and goes home", async () => {
     deleteAccount.mockResolvedValueOnce({ ok: true });
     await expect(deleteAccountAction(undefined, deleteForm("my password", "ethan"))).rejects.toThrow("NEXT_REDIRECT");
-    expect(deleteAccount).toHaveBeenCalledWith(expect.anything(), "u1", { current: "my password", confirm: "ethan" }, expect.anything());
+    expect(deleteAccount).toHaveBeenCalledWith(
+      expect.anything(),
+      "u1",
+      { current: "my password", confirm: "ethan" },
+      expect.objectContaining({ session: "session-from-cookie" }),
+    );
     expect(clearAccountCookies).toHaveBeenCalled();
     expect(redirect).toHaveBeenCalledWith("/");
   });
