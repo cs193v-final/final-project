@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/auth/session";
 import { getVault } from "@/crypto/vault";
 import { getDb } from "@/db";
 import { getDailyRank, getDailyTop, type DailyRank } from "@/db/leaderboard";
+import { assertNotFutureDate } from "@/game/daily-date";
 import type { LeaderboardEntry } from "@/game/types";
 
 import { dailyDateAt } from "./daily";
@@ -55,9 +56,14 @@ export async function loadDailyLeaderboard(now = new Date()): Promise<DailyLeade
  * Cached per date. "minutes": refreshed in the background after a minute, so
  * a new score shows up within about a minute, and the database sees at most
  * about one query a minute per server. A database error is thrown, not cached.
+ *
+ * Exported for tests. Next can also run it directly as a Server Action with
+ * any argument, so it refuses a future or malformed date itself (audit N11,
+ * #350).
  */
-async function cachedTop(date: string) {
+export async function cachedTop(date: string) {
   "use cache";
   cacheLife("minutes");
+  assertNotFutureDate(date, dailyDateAt(new Date()));
   return getDailyTop(getDb(), getVault(), date);
 }

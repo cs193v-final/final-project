@@ -7,7 +7,7 @@ import { getDb } from "@/db";
 import { getDailyIntro, getDailyPack } from "@/db/daily";
 import { getDailyStats, type DailyStats } from "@/db/daily-stats";
 import { scoringFromStored } from "@/db/scoring";
-import { assertDailyDate, dailyDateFor, DEFAULT_DAILY_RESET } from "@/game/daily-date";
+import { assertDailyDate, assertNotFutureDate, dailyDateFor, DEFAULT_DAILY_RESET } from "@/game/daily-date";
 import type { DailyIntro } from "@/game/daily";
 import { runGameCall, type GameResult } from "@/game/game-result";
 import { GameNotFoundError, resumeDaily, startOrResumeDaily } from "@/game/server-game";
@@ -37,10 +37,15 @@ export async function loadDailyIntro(now = new Date()): Promise<DailyIntro> {
  * minute, and the database sees at most about one query a minute per server.
  * A broken day (a scheduled pack with no puzzles) is a result, so it's cached
  * too; only a database error is thrown, and isn't cached.
+ *
+ * Exported for tests. Next can also run it directly as a Server Action with
+ * any argument, so it refuses a future or malformed date itself (audit N11,
+ * #350): otherwise it would return a future day's theme.
  */
-async function cachedIntro(date: string): Promise<DailyIntro> {
+export async function cachedIntro(date: string): Promise<DailyIntro> {
   "use cache";
   cacheLife("minutes");
+  assertNotFutureDate(date, dailyDateAt(new Date()));
   return getDailyIntro(getDb(), date);
 }
 
