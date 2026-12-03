@@ -37,12 +37,16 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             # Only this PR's commits, so an old rotated secret on main can't block PRs.
+            # -m: also scan what each merge commit adds, e.g. a conflict resolved
+            # in GitHub's web editor, where no hooks run (#348).
             gitleaks git --redact --no-banner --verbose --config .gitleaks.toml \
-              --log-opts="origin/$BASE_REF..HEAD"
+              --log-opts="-m origin/$BASE_REF..HEAD"
           else
             # Full history on main and in the merge queue. Rotated secrets still in
-            # history go in .gitleaksignore (see README).
-            gitleaks git --redact --no-banner --verbose --config .gitleaks.toml
+            # history go in .gitleaksignore (see README). -m as above; --full-history
+            # --all is what gitleaks scans when --log-opts is left out.
+            gitleaks git --redact --no-banner --verbose --config .gitleaks.toml \
+              --log-opts="-m --full-history --all"
           fi
       - name: Hook tests
         run: scripts/test-hooks.sh

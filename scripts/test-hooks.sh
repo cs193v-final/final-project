@@ -247,5 +247,34 @@ prep "$pwork/p-nogit" PATH="$nogit"
 if [ $rc -eq 0 ] && [ -z "$out" ]; then pass "prepare is a silent no-op when git is missing"
 else fail "prepare without git (rc=$rc): $out"; fi
 
+# 28-29. Pre-push scans what a merge commit itself adds (-m, #348). Two branches
+# change the same line, and the secret is typed only while resolving the
+# conflict, as in GitHub's web editor, where no hooks run.
+cd "$work" || { echo "cannot re-enter temp dir; aborting" >&2; exit 1; }
+git reset -q --hard origin/main
+git checkout -q -b side
+echo "side" > merge.txt && git add merge.txt && git commit -q --no-verify -m "side"
+git checkout -q main
+echo "main" > merge.txt && git add merge.txt && git commit -q --no-verify -m "main"
+git merge -q side >/dev/null 2>&1
+echo "const db = \"$fakeurl\";" > merge.txt && git add merge.txt
+git commit -q --no-verify -m "merge side" >/dev/null
+if git log -p --no-merges origin/main..HEAD | grep -qF "$fakepw"; then
+  fail "merge case setup: the secret is outside the merge commit"
+fi
+try_push
+if blocked Push && [[ "$out" == *postgres-connection-url* ]]; then pass "pre-push blocks a secret added only in a merge commit"
+else fail "pre-push did not block a secret added only in a merge commit (rc=$rc): $out"; fi
+
+# 29. A clean merge of the same branches is allowed.
+git reset -q --hard HEAD~1
+git merge -q side >/dev/null 2>&1
+echo "merged" > merge.txt && git add merge.txt
+git commit -q --no-verify -m "merge side" >/dev/null
+try_push
+if [ $rc -eq 0 ]; then pass "pre-push allows a clean merge commit"
+else fail "pre-push blocked a clean merge commit: $out"; fi
+git reset -q --hard origin/main
+
 echo
 if [ $fails -eq 0 ]; then echo "All hook tests passed."; else echo "$fails hook test(s) failed."; exit 1; fi
