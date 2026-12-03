@@ -27,8 +27,15 @@
 // Two-stage downloads (#327): the page shows each photo's ~1,280 px preview.
 // The full-size original is downloaded (once, src/images/originals.ts) when
 // the reviewer clicks "Full size", in the background when they approve a
-// photo, and at export for any still missing. Those downloads are the only
-// requests this server sends anywhere, through src/images/http.ts.
+// photo, and at export for any still missing.
+//
+// Under "Also accept", each photo lists suggested alternates (#304, see
+// src/images/alternates.ts), unticked; ticking one adds it. They come from
+// Wikidata (one request at a time, cached in content/cache/), WordNet (local,
+// after `npm run wordnet:install`) and plural forms.
+//
+// Those downloads and the Wikidata lookups are the only requests this server
+// sends anywhere, all through src/images/http.ts.
 //
 // Runs directly in Node 24 (type stripping), so imports keep their `.ts`.
 
@@ -40,6 +47,7 @@ import { parseArgs } from "node:util";
 
 import sharp from "sharp";
 
+import { createSuggester, fetchWithTimeout, parseSuggestionRequest, type Suggest } from "../src/images/alternates.ts";
 import { createHttp, realSleep, type Http } from "../src/images/http.ts";
 import { readCandidates } from "../src/images/openverse.ts";
 import { createOriginals } from "../src/images/originals.ts";
@@ -56,6 +64,7 @@ import {
   saveReview,
   THEME_PATTERN,
 } from "../src/images/review.ts";
+import { loadWordNet } from "../src/images/wordnet.ts";
 import { assertNotCommittable, REPO_ROOT } from "./not-committable.ts";
 
 const MAX_BODY = 64 * 1024;
@@ -81,6 +90,7 @@ export type ServerOptions = {
   contentDir: string;
   port: number;
   http?: Http; // tests pass their own, so they never reach the network
+  suggest?: Suggest; // tests pass their own, so they never reach Wikidata
   log?: (line: string) => void;
 };
 
@@ -123,9 +133,12 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 }
 
 /** The request handler, exported for tests. */
-export function createHandler({ contentDir, port, http, log = (line) => console.log(line) }: ServerOptions) {
+export function createHandler({ contentDir, port, http, suggest: suggestOption, log = (line) => console.log(line) }: ServerOptions) {
   const candidatesDir = join(contentDir, "candidates");
   const originals = createOriginals(http ?? createHttp({ fetch, sleep: realSleep, log }));
+  const suggest =
+    suggestOption ??
+    createSuggester({ cacheFile: join(contentDir, "cache", "alternates.json"), fetch: fetchWithTimeout, sleep: realSleep, wordnet: loadWordNet() });
   const page = readFileSync(join(import.meta.dirname, "../src/images/review-page.html"), "utf8");
   const previews = new Map<string, Buffer>();
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
@@ -197,6 +210,10 @@ export function createHandler({ contentDir, port, http, log = (line) => console.
           if (candidate !== undefined) originals.ensure(themeDir, candidate).catch((error: unknown) => log(error instanceof Error ? error.message : String(error)));
         }
         return send(res, 200, { ok: true, review });
+      }
+      if (req.method === "POST" && kind === "api" && item === "suggestions" && extra === undefined) {
+        const { answer, acceptedAnswers } = parseSuggestionRequest(await readBody(req));
+        return send(res, 200, await suggest(answer, acceptedAnswers));
       }
       if (req.method === "POST" && kind === "api" && item === "export" && extra === undefined) {
         const request = parseExportRequest(await readBody(req));

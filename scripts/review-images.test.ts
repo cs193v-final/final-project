@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { Suggest } from "../src/images/alternates.ts";
 import { createHttp, type Fetch } from "../src/images/http.ts";
 import { createHandler } from "./review-images.ts";
 
@@ -18,6 +19,17 @@ let server: Server;
 let base: string;
 let port: number;
 let content: string;
+
+// Suggested alternates (#304) without Wikidata: records what the page asked for.
+const asked: { answer: string; acceptedAnswers: readonly string[] }[] = [];
+const suggest: Suggest = async (answer, acceptedAnswers) => {
+  asked.push({ answer, acceptedAnswers });
+  return {
+    suggestions: [{ text: "crimson thing", sources: ["wordnet"], flags: [], listed: acceptedAnswers.includes("crimson thing") }],
+    wikidataItem: null,
+    notes: [],
+  };
+};
 
 beforeAll(async () => {
   content = mkdtempSync(join(tmpdir(), "review-server-test-"));
@@ -44,7 +56,7 @@ beforeAll(async () => {
   server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   port = (server.address() as AddressInfo).port;
-  server.on("request", createHandler({ contentDir: content, port }));
+  server.on("request", createHandler({ contentDir: content, port, suggest }));
   base = `http://127.0.0.1:${port}`;
 });
 
@@ -91,6 +103,30 @@ describe("review server", () => {
     const res = await fetch(`${base}/api/red-things/pz-0000aaaa`, { method: "PUT", ...json({ status: "approved" }) });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/pick an effect/);
+  });
+
+  it("suggests alternates for an answer, given the ones already listed (#304)", async () => {
+    asked.length = 0;
+    const res = await fetch(`${base}/api/red-things/suggestions`, { method: "POST", ...json({ answer: "red thing", acceptedAnswers: ["crimson thing"] }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      suggestions: [{ text: "crimson thing", sources: ["wordnet"], flags: [], listed: true }],
+      wikidataItem: null,
+      notes: [],
+    });
+    expect(asked).toEqual([{ answer: "red thing", acceptedAnswers: ["crimson thing"] }]);
+  });
+
+  it("explains a bad suggestion request, and never looks up one from another site's page", async () => {
+    asked.length = 0;
+    const bad = await fetch(`${base}/api/red-things/suggestions`, { method: "POST", ...json({ answer: "" }) });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/answer/);
+    // A lookup reaches Wikidata, so it's a write like any other: same-site only.
+    const crossSite = await fetch(`${base}/api/red-things/suggestions`, { method: "POST", ...json({ answer: "red thing" }, "https://evil.example") });
+    expect(crossSite.status).toBe(403);
+    expect((await fetch(`${base}/api/red-things/suggestions`)).status).toBe(404);
+    expect(asked).toEqual([]);
   });
 
   it("refuses another Host name (DNS rebinding)", async () => {
