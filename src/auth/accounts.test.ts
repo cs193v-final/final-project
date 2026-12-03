@@ -631,17 +631,23 @@ describe("changing the password (#234)", () => {
     });
 
     it("a stolen session's wrong tries can't stop the owner changing the password from their own session", async () => {
+      // Real sessions: the thief holds the sign-up one, and the owner logs in on another browser.
+      const stolen = session;
+      const owners = expectOk(await login(db, { username: "Ethan", password: PASSWORD }, req("192.0.2.2"))).session.token;
       // Well past the session's limit: the extra tries mustn't count against the account either.
       for (let i = 0; i < RATE_LIMITS.accountPerUser.max + 5; i++) {
-        await change("wrong pass", NEW_PASSWORD, inSession(THIEF, "198.51.100.66"));
+        await change("wrong pass", NEW_PASSWORD, inSession(stolen, "198.51.100.66"));
       }
-      expect(await change("wrong pass", NEW_PASSWORD, inSession(THIEF, "198.51.100.66"))).toMatchObject({ reason: "rate-limited" });
+      expect(await change("wrong pass", NEW_PASSWORD, inSession(stolen, "198.51.100.66"))).toMatchObject({ reason: "rate-limited" });
       const counts = await rows<{ key: string; count: number }>("SELECT key, count FROM rate_limits");
       expect(counts.find((r) => r.key === accountUserKey(vault, user.id))?.count).toBe(RATE_LIMITS.accountPerSession.max);
+      expect(await findSessionUser(db, sha256Hex(stolen), T0)).toEqual(user); // still live until the owner acts
 
       // The owner still gets in, which ends every session, the stolen one included.
-      expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(OWNER)));
-      expect(await rows("SELECT * FROM sessions")).toHaveLength(1);
+      const changed = expectOk(await change(PASSWORD, NEW_PASSWORD, inSession(owners)));
+      expect(await findSessionUser(db, sha256Hex(stolen), T0)).toBeNull();
+      expect(await findSessionUser(db, sha256Hex(owners), T0)).toBeNull();
+      expect(await findSessionUser(db, sha256Hex(changed.session.token), T0)).toEqual(user);
     });
 
     it(`allows ${RATE_LIMITS.accountPerUser.max} tries per account per window, across sessions`, async () => {
